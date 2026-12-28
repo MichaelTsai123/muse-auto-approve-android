@@ -3,16 +3,16 @@
     <string name="app_name">Muse Auto Approve</string>
 
     <!-- Status chip -->
-    <string name="status_on">開啟</string>
-    <string name="status_off">關閉</string>
-    <string name="status_emergency">已停止</string>
+    <string name="status_on">自動</string>
+    <string name="status_off">手動</string>
+    <string name="status_emergency">停止中</string>
 
     <!-- Browser banners -->
     <string name="banner_off_body">自動核准已關閉，所有核准都需要手動處理。</string>
     <string name="banner_off_action">啟用</string>
     <string name="banner_emergency_body">緊急停止已啟動，不會自動核准任何請求。</string>
     <string name="banner_emergency_action">恢復</string>
-    <string name="banner_monitoring_paused_body">螢幕關閉或 App 在背景時，監控已停止。回到 App 後已重新檢查。</string>
+    <string name="banner_monitoring_paused_body">螢幕關閉或 App 在背景的期間，監控會暫停。回到 App 後已重新檢查。</string>
     <string name="banner_monitoring_paused_action">知道了</string>
     <string name="page_error">無法載入頁面。</string>
 
@@ -33,19 +33,19 @@
     <string name="pending_empty">沒有等待核准的請求。</string>
     <string name="pending_allow_once">允許一次</string>
     <string name="pending_trust_site">信任此網站</string>
-    <string name="pending_trust_action">信任此操作</string>
+    <string name="pending_trust_action">信任此動作</string>
     <string name="pending_trust_chat">信任聊天「%1$s」</string>
 
     <!-- Reasons -->
     <string name="reason_allowed_once">已在 App 內允許一次</string>
     <string name="reason_trusted_chat">此聊天已受信任</string>
     <string name="reason_trusted_site">此網站已受信任</string>
-    <string name="reason_trusted_action">此操作已受信任</string>
+    <string name="reason_trusted_action">此動作已受信任</string>
     <string name="reason_mode_all">目前模式允許所有請求</string>
     <string name="reason_disabled">自動核准已關閉</string>
     <string name="reason_emergency">緊急停止已啟動</string>
     <string name="reason_purchase">購買永遠不會自動核准</string>
-    <string name="reason_destructive">破壞性操作需要手動核准</string>
+    <string name="reason_destructive">破壞性動作需要手動核准</string>
     <string name="reason_untrusted">不在信任清單中</string>
     <string name="reason_unknown">未知請求，請自行確認</string>
     <string name="reason_rate_limited">核准次數過多，稍等一下</string>
@@ -54,7 +54,7 @@
     <!-- Kinds -->
     <string name="kind_navigation">前往網站</string>
     <string name="kind_upload">上傳</string>
-    <string name="kind_action">操作</string>
+    <string name="kind_action">動作</string>
     <string name="kind_unknown">未知</string>
 
     <!-- Results -->
@@ -63,7 +63,7 @@
     <string name="result_blocked">已阻擋</string>
     <string name="result_handled">已處理</string>
     <string name="result_failed">失敗</string>
-    <string name="result_planned">預計核准（模擬執行）</string>
+    <string name="result_planned">預計會核准（Dry run）</string>
 
     <!-- History -->
     <string name="history_title">歷史紀錄</string>
@@ -79,20 +79,20 @@
     <string name="settings_enabled">啟用自動核准</string>
     <string name="settings_enabled_desc">在 Muse 開啟期間，自動核准低風險請求。</string>
     <string name="settings_mode_title">核准範圍</string>
-    <string name="settings_mode_trusted">只核准信任的項目</string>
+    <string name="settings_mode_trusted">只核准已信任的項目</string>
     <string name="settings_mode_trusted_desc">只核准你信任的網站、聊天和操作。</string>
     <string name="settings_mode_all">全部核准</string>
-    <string name="settings_mode_all_desc">核准所有前往網站的請求。上傳和工具操作依下方開關決定。購買和破壞性操作仍需手動核准。</string>
-    <string name="settings_include_actions">包含上傳和操作</string>
-    <string name="settings_include_actions_desc">在「全部核准」模式下，也自動核准工具操作和頁面上傳。</string>
-    <string name="settings_prefer_always">優先選擇「總是允許」</string>
-    <string name="settings_prefer_always_desc">核准卡有提供時，點選總是允許的選項。</string>
-    <string name="settings_open_background">展開收合的核准卡</string>
-    <string name="settings_open_background_desc">一次展開一張收合的核准卡，以便讀取內容。</string>
+    <string name="settings_mode_all_desc">核准所有前往網站的請求。上傳和工具動作依下方開關決定。購買和破壞性動作仍需手動核准。</string>
+    <string name="settings_include_actions">包含上傳和動作</string>
+    <string name="settings_include_actions_desc">在「全部核准」模式下，也自動核准工具動作和頁面上傳。</string>
+    <string name="settings_prefer_always">優先選擇「一律允許」</string>
+    <string name="settings_prefer_always_desc">核准卡有提供時，點選「一律允許」。</string>
+    <string name="settings_open_background">展開收起的核准卡</string>
+    <string name="settings_open_background_desc">一次展開一張被收起的核准卡，以便讀取內容。</string>
     <string name="settings_keep_screen_on">監控時保持螢幕開啟</string>
     <string name="settings_keep_screen_on_desc">只有在此 App 在前景且自動核准開啟時保持螢幕開啟，會增加耗電。</string>
-    <string name="settings_dry_run">模擬執行（只記錄）</string>
-    <string name="settings_dry_run_desc">只記錄預計核准的請求，不實際點選。關閉後才會真正核准。</string>
+    <string name="settings_dry_run">Dry run（只記錄）</string>
+    <string name="settings_dry_run_desc">只記錄預計會核准的請求，不會真的點選。關閉後才會實際核准。</string>
     <string name="settings_remind">重複提醒等待中的核准</string>
     <string name="settings_remind_desc">有核准等待時，每 3 分鐘重複通知一次，最多 3 次。</string>
     <string name="settings_notify">待手動核准時通知</string>
@@ -104,9 +104,9 @@
     <string name="settings_sites_title">信任的網站</string>
     <string name="settings_sites_empty">尚無信任的網站。</string>
     <string name="settings_site_add">新增網站</string>
-    <string name="settings_actions_title">信任的操作</string>
-    <string name="settings_actions_empty">尚無信任的操作，可從等待中的核准新增。</string>
-    <string name="settings_actions_hint">操作會依網站以及工具名稱或政策分別信任。</string>
+    <string name="settings_actions_title">信任的動作</string>
+    <string name="settings_actions_empty">尚無信任的動作，可從等待中的核准新增。</string>
+    <string name="settings_actions_hint">動作會依網站、工具名稱或 policy 分別信任。</string>
     <string name="settings_chats_title">信任的聊天</string>
     <string name="settings_chats_empty">尚無信任的聊天。</string>
     <string name="settings_chat_add">新增聊天</string>
@@ -116,7 +116,7 @@
     <string name="settings_language_en">English</string>
     <string name="settings_language_zh_tw">繁體中文</string>
     <string name="settings_official_title">官方 Muse App（實驗性）</string>
-    <string name="settings_official_switch">官方 App 有待核准時通知我</string>
+    <string name="settings_official_switch">通知官方 App 的待核准請求</string>
     <string name="settings_official_desc">只讀取官方 Muse App 的畫面，偵測到疑似待核准時通知你。永遠不會點選允許或拒絕。</string>
     <string name="settings_official_status_on">無障礙服務：開啟</string>
     <string name="settings_official_status_off">無障礙服務：關閉</string>
@@ -136,8 +136,8 @@
     <string name="settings_backup_import">匯入設定</string>
     <string name="settings_about_title">關於</string>
     <string name="settings_about_version">版本 %1$s</string>
-    <string name="settings_about_disclaimer">非官方用戶端，與 Muse 無關。請自行承擔使用風險。</string>
-    <string name="settings_about_repo">GitHub 儲存庫</string>
+    <string name="settings_about_disclaimer">非官方 App，與 Muse 無關，請自行承擔使用風險。</string>
+    <string name="settings_about_repo">GitHub repo</string>
     <string name="settings_about_license">MIT 授權</string>
     <string name="settings_about_readme_ja">README（日文）</string>
     <string name="settings_about_readme_en">README（英文）</string>
@@ -150,7 +150,7 @@
     <string name="settings_rule_chat_scope">僅限：%1$s</string>
     <string name="settings_rule_any_site">任何網站</string>
     <string name="settings_site_dialog_title">信任網站</string>
-    <string name="settings_site_host_label">主機名稱</string>
+    <string name="settings_site_host_label">網域</string>
     <string name="settings_site_host_hint">例如：github.com</string>
     <string name="settings_site_subdomains">包含子網域</string>
     <string name="settings_chat_dialog_title">信任聊天</string>
@@ -160,7 +160,7 @@
 
     <!-- Confirmations -->
     <string name="enable_dialog_title">開啟自動核准？</string>
-    <string name="enable_dialog_body">Muse 在開啟網站、使用工具或上傳檔案前會先詢問。此 App 只會核准你允許的請求，永遠不會核准購買。無法保證完全安全，請查看歷史紀錄，並隨時準備使用緊急停止。</string>
+    <string name="enable_dialog_body">Muse 在開啟網站、使用工具或上傳檔案前會先徵求核准。此 App 只會核准你允許的請求，購買不會自動核准。無法保證完全安全，請查看歷史紀錄，並隨時準備使用緊急停止。</string>
     <string name="enable_dialog_confirm">我了解，啟用</string>
 
     <string name="stop_dialog_title">關閉自動核准？</string>
@@ -175,8 +175,8 @@
     <string name="emergency_resume_dialog_confirm">恢復</string>
 
     <!-- WebView messages -->
-    <string name="window_blocked">不支援彈出式視窗</string>
-    <string name="download_blocked">此 App 不處理下載</string>
+    <string name="window_blocked">不支援彈出視窗</string>
+    <string name="download_blocked">此 App 不支援下載</string>
     <string name="blocked_link">無法開啟此連結</string>
     <string name="external_opened">已在其他 App 中開啟</string>
 
@@ -219,14 +219,14 @@
 
     <!-- Reminder, dry run, backup, risk -->
     <string name="notification_reminder_body">仍有 %1$d 個核准等待處理，開啟 App 查看。</string>
-    <string name="banner_dry_run_body">模擬執行：只記錄核准，不實際點選。</string>
+    <string name="banner_dry_run_body">Dry run：只記錄核准結果，不會真的點選。</string>
     <string name="settings_backup_exported">設定已匯出</string>
     <string name="settings_backup_export_failed">無法匯出設定</string>
     <string name="settings_backup_imported">設定已匯入</string>
     <string name="settings_backup_import_failed">無法將此檔案讀取為設定備份</string>
-    <string name="risk_navigation">前往另一個網站</string>
-    <string name="risk_upload">將檔案傳送到另一個網站</string>
-    <string name="risk_action">執行工具操作</string>
+    <string name="risk_navigation">將前往其他網站</string>
+    <string name="risk_upload">將把檔案傳送到其他網站</string>
+    <string name="risk_action">將執行工具動作</string>
     <string name="risk_unknown">無法辨識的請求</string>
     <string name="risk_purchase">購買或結帳</string>
     <string name="risk_destructive">破壞性變更</string>
