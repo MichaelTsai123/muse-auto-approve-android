@@ -114,6 +114,7 @@
     <string name="settings_language_auto">システム</string>
     <string name="settings_language_ja">日本語</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_language_zh_tw">繁體中文</string>
     <string name="settings_official_title">公式Museアプリ連携（試験的）</string>
     <string name="settings_official_switch">公式アプリの承認待ちを通知</string>
     <string name="settings_official_desc">公式Museアプリの画面だけを読み取り、承認待ちらしい表示を見つけたときに通知します。許可・拒否は押しません。</string>

@@ -55,5 +55,6 @@ class AppSettingsTest {
     fun normalized_keeps_supported_language() {
         assertEquals("ja", AppSettings(language = "ja").normalized().language)
         assertEquals("en", AppSettings(language = "en").normalized().language)
+        assertEquals("zh-TW", AppSettings(language = "zh-TW").normalized().language)
     }
 }
