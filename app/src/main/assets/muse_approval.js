@@ -205,7 +205,7 @@
       var b = nodes[i];
       var cheap = cheapLabel(b);
       var primary = matchesAny(b, PRIMARY_SELECTOR);
-      if (!primary && !RT.regex.always.test(cheap) && !RT.regex.once.test(cheap)) continue;
+      if (!primary && !(RT.loose && (RT.loose.always.test(cheap) || RT.loose.once.test(cheap)))) continue;
       if (!isClickable(b)) continue;
       var text = buttonLabel(b);
       if (!always && RT.regex.always.test(text)) always = b;
@@ -219,7 +219,7 @@
     if (!RT.regex) return false;
     var nodes = scope.querySelectorAll(BUTTON_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
-      if (!RT.regex.deny.test(cheapLabel(nodes[i]))) continue;
+      if (!(RT.loose && RT.loose.deny.test(cheapLabel(nodes[i])))) continue;
       if (RT.regex.deny.test(buttonLabel(nodes[i])) && isClickable(nodes[i])) return true;
     }
     return false;
@@ -331,7 +331,7 @@
     for (var n = 0; n < allButtons.length; n++) {
       var deny = allButtons[n];
       if (deny.closest(CARD_SELECTOR) || seen.has(deny)) continue;
-      if (!RT.regex || !RT.regex.deny.test(cheapLabel(deny))) continue;
+      if (!RT.regex || !(RT.loose && RT.loose.deny.test(cheapLabel(deny)))) continue;
       if (!RT.regex.deny.test(buttonLabel(deny)) || !isClickable(deny)) continue;
       var node = deny.parentElement;
       for (var depth = 0; node && depth < MAX_DEPTH; depth++, node = node.parentElement) {
@@ -617,6 +617,16 @@
       once: new RegExp(patterns.once, 'i'),
       deny: new RegExp(patterns.deny, 'i'),
       context: new RegExp(patterns.context, 'i')
+    };
+    // 事前判定用のアンカー無し版。textContent には隠し文字が混ざることがあるため、
+    // 厳密な判定（innerText）で通る候補を事前判定で落とさないように緩く見る。
+    function loose(pattern) {
+      return new RegExp(String(pattern || '').replace(/\^/g, '').replace(/\$/g, ''), 'i');
+    }
+    RT.loose = {
+      always: loose(patterns.always),
+      once: loose(patterns.once),
+      deny: loose(patterns.deny)
     };
     if (!config.enabled) RT.lastSignature = '';
     schedule(0);
