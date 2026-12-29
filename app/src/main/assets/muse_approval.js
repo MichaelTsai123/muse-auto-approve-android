@@ -56,6 +56,9 @@
     lastScanAt: -MIN_SCAN_INTERVAL_MS,
     switchAttempts: new Map(),
     lastSwitchAt: 0,
+    expandClicks: new WeakMap(),
+    diag: { reviewAnchors: 0, reviewRows: 0, expandClicks: 0, expandRejected: '' },
+    lastDiag: '',
     observer: null,
     timer: null,
     pendingTimer: null
@@ -318,7 +321,7 @@
     };
   }
 
-  function previewDescriptor(preview, surface) {
+  function previewDescriptor(preview, surface, rowText) {
     var token = tokenFor(preview);
     RT.tokens.set(token, {
       node: preview, body: preview, buttons: null, preview: true,
@@ -331,7 +334,7 @@
     }
     return {
       t: token,
-      text: textOf(holder) || textOf(preview),
+      text: rowText || textOf(holder) || textOf(preview),
       heading: '',
       policy: attr(POLICY_ATTR),
       site: attr(SITE_ATTR),
@@ -380,40 +383,148 @@
     return true;
   }
 
-  // 「需要檢閱」行の入れ物。クリック先から数段上までで、具体的な検閱文言を
-  // 含む短い行だけを認める。チャット本文のように長い祖先は行ではない。
-  function reviewRowOf(el) {
-    var node = el;
-    for (var i = 0; node && i < 5; i++, node = node.parentElement) {
-      var text = textOf(node);
-      if (text.length > 160) return null;
-      if (!REVIEW_ROW_TEXT.test(text)) continue;
-      // 行の入れ物は入口ボタン1つだけを含む。ほかのボタンまで含む祖先は
-      // ページ全体を指しているので、無関係な「檢閱」ボタンを拾わない。
-      if (node !== el && node.querySelectorAll(BUTTON_SELECTOR).length !== 1) return null;
-      return node;
-    }
-    return null;
+  // 「需要檢閱」行は実機で入口が button とは限らない（div/span の可能性）、
+  // 入力欄のボタンが同じ容器に入る、祖先が深い、入口文言にアイコンや空白が
+  // 付く、といった形態差で旧判定（button のみ・容器内ボタン1つ・深さ5・
+  // 160字）が丸ごと漏らしていた。そこで「需要檢閱」という具体的な文言を
+  // アンカーにテキストノードから行を探し、構造の守衛で誤収集を防ぐ:
+  //  - 入力欄（textarea/input/contenteditable）を含む祖先は行ではない
+  //    （チャット本文の言及＋近くの「檢閱」ボタンを拾わないため、そこで打ち切る）
+  //  - 許可/拒否/primary を含む祖先は既に展開済みのカードなので打ち切る
+  //  - 本文要素（p/article/pre 等）を含む祖先はチャット本文として認めない
+  //  - 行の高さと文字数に上限を置き、ページ全体を指す祖先を認めない
+  // 入口は行の中で文言が「檢閱」だけ（アイコン・空白・記号を除く）の要素。
+  // 外部リンク・メニュー・許可/拒否・並び替え等の別操作は入口にしない。
+  var REVIEW_ROW_MAX_TEXT = 280;
+  var REVIEW_ROW_MAX_HEIGHT = 160;
+  var REVIEW_ANCHOR_MAX_VISITS = 30000;
+
+  function reviewActionLabel(el) {
+    // アイコン文字・空白・装飾記号を落として「檢閱」だけかを見る。
+    return buttonLabel(el).replace(/[^\p{L}]/gu, '');
   }
 
-  // 検閱行の展開先として認めるのは、行の中の「檢閱」入口か、行自体が
-  // クリック可能な切換控件の場合だけ。aria-expanded が無い形態もあるため
-  // isExpandToggle とは別に判定するが、承認アクション・メニュー・リンク・
-  // 別操作ボタンへの誤クリック防止は同じ水準で守る。
-  function isReviewExpandTarget(el) {
+  function isReviewActionElement(el) {
     if (!el || !isClickable(el)) return false;
     if (el.getAttribute('aria-expanded') === 'true') return false;
     if (matchesAny(el, PRIMARY_SELECTOR)) return false;
     if (el.getAttribute('aria-haspopup') === 'menu') return false;
-    if (el.tagName === 'A' && el.getAttribute('href')) return false;
+    if (el.tagName === 'A') {
+      var href = el.getAttribute('href') || '';
+      // 同じページ内の入口だけ。外站・別パスへのリンクは展開ではない。
+      if (href && href.charAt(0) !== '#') {
+        try {
+          var url = new URL(href, location.href);
+          if (url.origin !== location.origin || url.pathname !== location.pathname) return false;
+        } catch (e) { return false; }
+      }
+    }
     if (isAllowOrDenyLabel(el)) return false;
     if (NON_EXPAND_LABEL.test(buttonLabel(el))) return false;
-    var row = reviewRowOf(el);
-    if (!row) return false;
-    // 入口ボタン自体（文言が「檢閱」）か、行全体がボタン/切換控件の場合だけ。
-    if (REVIEW_ACTION_TEXT.test(buttonLabel(el))) return true;
-    return el === row && (el.tagName === 'BUTTON' ||
-      el.getAttribute('role') === 'button' || el.hasAttribute('aria-expanded'));
+    return REVIEW_ACTION_TEXT.test(reviewActionLabel(el));
+  }
+
+  function looksClickable(el) {
+    if (el.tagName === 'BUTTON' || el.tagName === 'A') return true;
+    if (el.getAttribute('role') === 'button' || el.hasAttribute('aria-expanded')) return true;
+    if (el.hasAttribute('tabindex')) return true;
+    try {
+      return window.getComputedStyle(el).cursor === 'pointer';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 行の中の「檢閱」入口。クリック可能な外側要素を優先し、無ければ
+  // 文言そのものの要素（クリックは親のハンドラへ伝播する）を返す。
+  function reviewActionIn(row) {
+    var descendants = row.querySelectorAll('*');
+    var fallback = null;
+    for (var i = 0; i < descendants.length && i < 300; i++) {
+      var el = descendants[i];
+      if (!isReviewActionElement(el)) continue;
+      if (looksClickable(el)) return el;
+      if (!fallback || fallback.contains(el)) fallback = el;
+    }
+    return fallback;
+  }
+
+  function reviewRowCandidate(node) {
+    if (!node || node === document.body || node === document.documentElement) return null;
+    if (node.closest('[data-testid="hatch-inline-approval-card"]')) return null;
+    var text = textOf(node);
+    if (!text || text.length > REVIEW_ROW_MAX_TEXT) return null;
+    if (!REVIEW_ROW_TEXT.test(text)) return null;
+    var rect = node.getBoundingClientRect();
+    if (rect.height > REVIEW_ROW_MAX_HEIGHT || rect.width < 80) return null;
+    var action = reviewActionIn(node);
+    if (action) return { row: node, action: action, text: text };
+    // 入口要素が無くても、行自体が切換控件なら行を押して開く。
+    if (looksClickable(node) && isClickable(node) &&
+        !matchesAny(node, PRIMARY_SELECTOR) &&
+        node.getAttribute('aria-haspopup') !== 'menu' &&
+        !isAllowOrDenyLabel(node) && !NON_EXPAND_LABEL.test(buttonLabel(node))) {
+      return { row: node, action: node, text: text };
+    }
+    return null;
+  }
+
+  // アンカーのテキストノードから祖先をたどり、最初に成立する行を返す。
+  // 入力欄や許可/拒否を含む祖先に当たったら、それより上は行ではない。
+  function reviewRowFromAnchor(anchorEl) {
+    var node = anchorEl;
+    for (var i = 0; node && i < 9; i++, node = node.parentElement) {
+      if (node.querySelector &&
+          node.querySelector('textarea, input, [contenteditable="true"]')) return null;
+      if (node.querySelector && node.querySelector(PRIMARY_SELECTOR)) return null;
+      var buttons = node.querySelectorAll ? node.querySelectorAll(BUTTON_SELECTOR) : [];
+      var hasDecision = false;
+      for (var j = 0; j < buttons.length; j++) {
+        if (isAllowOrDenyLabel(buttons[j])) { hasDecision = true; break; }
+      }
+      if (hasDecision) return null;
+      // チャット本文の言及は本文要素の中にある。行のラベルは本文要素ではない。
+      if (node.querySelector &&
+          node.querySelector('p, article, blockquote, pre, code, h1, h2, h3, h4, h5, h6')) {
+        continue;
+      }
+      var found = reviewRowCandidate(node);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findReviewRows() {
+    var rows = [];
+    var seenActions = new Set();
+    if (!document.body) return rows;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var anchors = 0;
+    for (var visits = 0; visits < REVIEW_ANCHOR_MAX_VISITS; visits++) {
+      var textNode = walker.nextNode();
+      if (!textNode) break;
+      if (!REVIEW_ROW_TEXT.test(textNode.nodeValue || '')) continue;
+      var parent = textNode.parentElement;
+      if (!parent || parent.closest('script, style, textarea')) continue;
+      anchors++;
+      var found = reviewRowFromAnchor(parent);
+      if (!found || seenActions.has(found.action)) continue;
+      seenActions.add(found.action);
+      rows.push(found);
+    }
+    RT.diag.reviewAnchors = anchors;
+    RT.diag.reviewRows = rows.length;
+    return rows;
+  }
+
+  // 展開直前の再検証: 同じ入口が今も検閱行として成立しているか。
+  function isReviewExpandTarget(el) {
+    if (!el || !el.isConnected) return false;
+    var rows = findReviewRows();
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].action === el) return true;
+    }
+    return false;
   }
 
   // 畳まれた承認行を開くためのクリック先。確認済みの切換控件だけを返し、
@@ -558,14 +669,12 @@
     // 構造で確認できる場合だけ preview として開き、中の承認カードは次の
     // 走査で通常の核准規則に判定させる。開くこと自体は核准ではない。
     if (RT.regex) {
-      // 全ボタン走査は上の fallback と共有し、走査回数を増やさない。
-      for (var v = 0; v < allButtons.length; v++) {
-        var candidate = allButtons[v];
-        if (seen.has(candidate)) continue;
-        if (candidate.closest('[data-testid="hatch-inline-approval-card"]')) continue;
-        if (!isReviewExpandTarget(candidate)) continue;
-        if (overlapsCollected(candidate)) continue;
-        pushCard(previewDescriptor(candidate, 'review'), candidate);
+      var reviewRows = findReviewRows();
+      for (var v = 0; v < reviewRows.length; v++) {
+        var review = reviewRows[v];
+        if (seen.has(review.action)) continue;
+        if (overlapsCollected(review.row) || overlapsCollected(review.action)) continue;
+        pushCard(previewDescriptor(review.action, 'review', review.text), review.row);
       }
     }
 
@@ -656,6 +765,7 @@
   // 対応が取れない待審は推測で切り替えず、退避して次を見る。公式アプリの
   // 画面には一切触れない（ここは WebView 内の DOM だけ）。
   function maybeSwitchToPendingChat(cards) {
+    var now = Date.now();
     var config = RT.config || {};
     if (!config.enabled || !config.autoSwitchChat || !config.openBackground || config.dryRun || config.emergencyStopped) return;
     if (cards.length) {
@@ -663,10 +773,17 @@
       cards.forEach(function (card) {
         if (card.approvalId) RT.switchAttempts.delete(card.approvalId);
       });
-      return;
+      // ただし preview を何度開いても展開しないまま残る場合、それが切換を
+      // 永久に塞がないよう、展開が行き詰まった preview だけなら切換も試す。
+      var blocking = cards.some(function (card) {
+        if (!card.preview) return true;
+        var entry = RT.tokens.get(card.t);
+        var clicks = entry && RT.expandClicks.get(entry.node);
+        return !(clicks && clicks.count >= 2 && now - clicks.lastAt >= 3000);
+      });
+      if (blocking) return;
     }
     if (isTyping()) return;
-    var now = Date.now();
     if (now - RT.lastSwitchAt < SWITCH_MIN_INTERVAL_MS) return;
     var pending = pendingApprovals();
     for (var i = 0; i < pending.length; i++) {
@@ -738,8 +855,18 @@
     RT.lastSignature = payload;
     RT.lastHeartbeat = now;
     try { window.MuseApprove.onCards(payload); } catch (e) { /* bridge is optional */ }
+    reportDiagnostics();
     reportChats();
     reportTasks(force);
+  }
+
+  // 件数と失敗カテゴリだけを送る。ページ本文・チャット名は含めない。
+  function reportDiagnostics() {
+    if (!window.MuseApprove || !window.MuseApprove.onDiagnostics) return;
+    var json = JSON.stringify(RT.diag);
+    if (json === RT.lastDiag) return;
+    RT.lastDiag = json;
+    try { window.MuseApprove.onDiagnostics(json); } catch (e) { /* bridge is optional */ }
   }
 
   /* ------------------------------ clicking ------------------------------ */
@@ -833,14 +960,37 @@
         // 切換控件でまだ畳まれていること・承認アクションでないことを構造で
         // 確認する。乾跑・緊急停止ではページを一切クリックしない。
         var config = RT.config || {};
-        if (config.dryRun || config.emergencyStopped) return;
-        if (!entry.preview) return;
+        if (config.dryRun || config.emergencyStopped) {
+          RT.diag.expandRejected = 'gated';
+          notifyResult(action.c, 'expand-rejected:gated');
+          return;
+        }
+        if (!entry.preview) {
+          RT.diag.expandRejected = 'not-preview';
+          notifyResult(action.c, 'expand-rejected:not-preview');
+          return;
+        }
         // 検閱行は aria-expanded を持たない形態があるため専用の構造検証を使う。
         // どちらも実行直前に再確認し、承認アクションは決して押さない。
-        if (entry.review) {
-          if (!isReviewExpandTarget(entry.node)) return;
-        } else if (!isExpandToggle(entry.node)) return;
+        var stillValid = entry.review
+          ? isReviewExpandTarget(entry.node)
+          : isExpandToggle(entry.node);
+        if (!stillValid) {
+          RT.diag.expandRejected = 'revalidate';
+          notifyResult(action.c, 'expand-rejected:revalidate');
+          reportDiagnostics();
+          return;
+        }
+        var prior = RT.expandClicks.get(entry.node);
+        RT.expandClicks.set(entry.node, {
+          count: (prior ? prior.count : 0) + 1,
+          lastAt: Date.now()
+        });
+        RT.diag.expandClicks += 1;
+        RT.diag.expandRejected = '';
         entry.node.click();
+        notifyResult(action.c, 'expand-clicked');
+        reportDiagnostics();
         schedule(600);
         return;
       }

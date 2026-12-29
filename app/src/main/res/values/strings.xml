@@ -213,6 +213,10 @@
     <string name="settings_diagnostics_cards">Cards seen</string>
     <string name="settings_diagnostics_pending">Waiting for approval</string>
     <string name="settings_diagnostics_reports">Reports received</string>
+    <string name="settings_diagnostics_previews">Collapsed previews seen</string>
+    <string name="settings_diagnostics_review_rows">Needs-review rows / anchors</string>
+    <string name="settings_diagnostics_expand_clicks">Expand clicks</string>
+    <string name="settings_diagnostics_last_expand">Last expand result</string>
     <string name="settings_diagnostics_error">Last error</string>
     <string name="settings_diagnostics_rescan">Scan again</string>
 

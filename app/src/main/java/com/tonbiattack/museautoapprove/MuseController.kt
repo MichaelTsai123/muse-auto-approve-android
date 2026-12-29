@@ -156,6 +156,7 @@ class MuseController(private val context: Context) {
                 chatsSink = ::onChatsJson,
                 clickResultSink = ::onClickResult,
                 tasksSink = ::onTasksJson,
+                diagnosticsSink = ::onDiagnosticsJson,
             ),
             BRIDGE_NAME,
         )
@@ -556,6 +557,7 @@ class MuseController(private val context: Context) {
             lastReportAt = now,
             reports = diagnostics.value.reports + 1,
             cards = cards.size,
+            previews = cards.count { it.preview },
             lastError = null,
         )
         worker.execute {
@@ -605,7 +607,23 @@ class MuseController(private val context: Context) {
         }
     }
 
+    private fun onDiagnosticsJson(payload: String) {
+        val diag = runCatching { json.decodeFromString<RawDiagnostics>(payload) }.getOrNull() ?: return
+        diagnostics.value = diagnostics.value.copy(
+            reviewAnchors = diag.reviewAnchors.coerceIn(0, 100_000),
+            reviewRows = diag.reviewRows.coerceIn(0, 1_000),
+            expandClicks = diag.expandClicks.coerceIn(0, 100_000),
+            lastExpandRejected = diag.expandRejected.takeIf { it in EXPAND_REJECTED_CATEGORIES },
+        )
+    }
+
     private fun onClickResult(clickId: String, kind: String) {
+        if (kind == "expand-clicked" || kind.startsWith("expand-rejected:")) {
+            diagnostics.value = diagnostics.value.copy(
+                lastExpandResult = kind.removePrefix("expand-").take(40),
+            )
+            return
+        }
         // settle で確実に押されなかった分は、試行回数と「今回だけ許可」を戻す。
         engine.onClickResult(clickId, kind)
         historyRepo.update(clickId) { entry ->
@@ -634,7 +652,7 @@ class MuseController(private val context: Context) {
                     put("t", token)
                     put("a", "expand")
                     put("p", false)
-                    put("c", "")
+                    put("c", "expand-$token")
                 }
             }
         }
@@ -767,6 +785,23 @@ data class ScanDiagnostics(
     val lastReportAt: Long = 0L,
     val reports: Int = 0,
     val cards: Int = 0,
+    val previews: Int = 0,
     val pending: Int = 0,
+    /** 「需要檢閱」文言のアンカー数と、検閱行として成立した数。 */
+    val reviewAnchors: Int = 0,
+    val reviewRows: Int = 0,
+    val expandClicks: Int = 0,
+    val lastExpandResult: String? = null,
+    val lastExpandRejected: String? = null,
     val lastError: String? = null,
 )
+
+@Serializable
+private data class RawDiagnostics(
+    val reviewAnchors: Int = 0,
+    val reviewRows: Int = 0,
+    val expandClicks: Int = 0,
+    val expandRejected: String = "",
+)
+
+private val EXPAND_REJECTED_CATEGORIES = setOf("gated", "not-preview", "revalidate")

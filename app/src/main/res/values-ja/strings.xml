@@ -213,6 +213,10 @@
     <string name="settings_diagnostics_cards">検出したカード</string>
     <string name="settings_diagnostics_pending">承認待ち</string>
     <string name="settings_diagnostics_reports">受信回数</string>
+    <string name="settings_diagnostics_previews">検出したプレビュー</string>
+    <string name="settings_diagnostics_review_rows">レビュー行 / 文言</string>
+    <string name="settings_diagnostics_expand_clicks">展開クリック回数</string>
+    <string name="settings_diagnostics_last_expand">直近の展開結果</string>
     <string name="settings_diagnostics_error">最終エラー</string>
     <string name="settings_diagnostics_rescan">再スキャン</string>
 

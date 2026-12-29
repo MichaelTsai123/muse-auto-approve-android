@@ -571,3 +571,124 @@ test('needs-review row above the composer expands to the approval card', async t
   assert.equal(result.inline, true);
   assert.deepEqual(result.clicks, ['review-action', 'once']);
 });
+
+test('needs-review row variants: div/span entry, neighbours, deep nesting, long text', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  const longNote = '這是背景說明文字，用來模擬檢閱列帶有較長的補充描述，仍然應該被辨識為同一列。'.repeat(3);
+  await page.setContent(`
+    <main>
+      <p>聊天內容提到需要檢閱，但不是檢閱列。</p>
+      <button id="plain-review">檢閱</button>
+      <div id="row-a" style="width:640px">
+        <div><div><div><div><div><div>
+          <span>一項工作需要檢閱</span><span>${longNote}</span>
+        </div></div></div></div></div></div>
+        <button id="close-a">關閉</button>
+        <div id="act-a" style="cursor:pointer"><span id="act-a-icon">›</span> 檢閱 </div>
+      </div>
+      <div id="row-b">
+        <span>一項工作需要檢閱</span>
+        <button id="mic-b" aria-label="語音輸入">🎤</button>
+        <span id="act-b">檢閱</span>
+      </div>
+      <div id="row-c" style="cursor:pointer"><span id="row-c-label">一項工作需要檢閱</span></div>
+      <div id="row-d">
+        <span>一項工作需要檢閱</span>
+        <a id="act-d" href="https://example.com/review">檢閱</a>
+      </div>
+      <textarea placeholder="傳送訊息"></textarea>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.diag = [];
+    window.MuseApprove = {
+      onCards: json => { window.cards = JSON.parse(json); },
+      onDiagnostics: json => { window.diag.push(JSON.parse(json)); },
+      onClickResult: (id, kind) => { window.results = (window.results || []).concat(kind); }
+    };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const result = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    rt.scan(true);
+    const previews = cards.filter(c => c.preview);
+    previews.forEach(c => rt.applyCommands([{ t: c.t, a: 'expand', c: 'expand-' + c.t }]));
+    return {
+      surfaces: previews.map(c => c.surface),
+      clicks, results: window.results || [],
+      lastDiag: diag[diag.length - 1] || null
+    };
+  });
+  // A (div entry + close neighbour + deep + long), B (span entry + mic
+  // neighbour) and C (row itself clickable) collect; D (external link),
+  // the chat mention and the bare 檢閱 button do not.
+  assert.deepEqual(result.surfaces, ['review', 'review', 'review']);
+  assert.ok(result.clicks.includes('act-a') || result.clicks.includes('act-a-icon'));
+  assert.ok(result.clicks.includes('act-b'));
+  assert.ok(result.clicks.includes('row-c') || result.clicks.includes('row-c-label'));
+  assert.ok(!result.clicks.includes('act-d'));
+  assert.ok(!result.clicks.includes('plain-review'));
+  assert.ok(!result.clicks.includes('close-a'));
+  assert.deepEqual(result.results, ['expand-clicked', 'expand-clicked', 'expand-clicked']);
+  assert.equal(result.lastDiag.reviewRows, 3);
+  assert.equal(result.lastDiag.expandClicks, 3);
+});
+
+test('stuck review preview does not block auto-switch forever', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main id="app">
+      <div id="row-2" data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="chat-2">
+        <span title="有卡對話">有卡對話</span>
+      </div>
+      <div id="review-row"><span>一項工作需要檢閱</span><span id="act" style="cursor:pointer">檢閱</span></div>
+      <textarea id="composer"></textarea>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    document.getElementById('app').__reactFiber$test = {
+      memoizedProps: { client: { getQueryCache: () => ({ getAll: () => [{
+        state: { data: {
+          pending: [{ approvalId: 'a1', chatId: 'chat-2' }],
+          recent: []
+        } }
+      }] }) } }
+    };
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    rt.scan(true);
+    // Expand is tried first; the row never opens (no handler changes it).
+    let preview = cards.find(c => c.preview);
+    rt.applyCommands([{ t: preview.t, a: 'expand' }]);
+    rt.scan(true);
+    preview = cards.find(c => c.preview);
+    rt.applyCommands([{ t: preview.t, a: 'expand' }]);
+  });
+  const beforeWait = await page.evaluate(() => clicks.slice());
+  assert.ok(!beforeWait.includes('row-2'), 'switch must wait while expand may still work');
+  await page.clock.runFor(4000);
+  const afterWait = await page.evaluate(() => {
+    window.__MAA_ANDROID_RUNTIME__.scan(true);
+    return clicks.slice();
+  });
+  assert.ok(afterWait.includes('row-2'), 'stuck preview must eventually allow switching');
+});

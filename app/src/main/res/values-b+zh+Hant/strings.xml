@@ -213,6 +213,10 @@
     <string name="settings_diagnostics_cards">看到的卡片</string>
     <string name="settings_diagnostics_pending">等待核准</string>
     <string name="settings_diagnostics_reports">收到的報告</string>
+    <string name="settings_diagnostics_previews">看到的收起預覽</string>
+    <string name="settings_diagnostics_review_rows">檢閱列／檢閱文言</string>
+    <string name="settings_diagnostics_expand_clicks">展開點擊次數</string>
+    <string name="settings_diagnostics_last_expand">上次展開結果</string>
     <string name="settings_diagnostics_error">上次錯誤</string>
     <string name="settings_diagnostics_rescan">重新掃描</string>
 

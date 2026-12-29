@@ -450,6 +450,15 @@ fun SettingsScreen(
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_cards), diagnostics.cards.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_pending), diagnostics.pending.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_reports), diagnostics.reports.toString())
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_previews), diagnostics.previews.toString())
+                    DiagnosticRow(
+                        stringResource(R.string.settings_diagnostics_review_rows),
+                        "${diagnostics.reviewRows} / ${diagnostics.reviewAnchors}",
+                    )
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_expand_clicks), diagnostics.expandClicks.toString())
+                    diagnostics.lastExpandResult?.let { result ->
+                        DiagnosticRow(stringResource(R.string.settings_diagnostics_last_expand), result)
+                    }
                     diagnostics.lastError?.let { error ->
                         DiagnosticRow(stringResource(R.string.settings_diagnostics_error), error)
                     }
