@@ -404,7 +404,10 @@
     cleanupTokens();
     var payload = JSON.stringify(cards);
     var now = Date.now();
-    if (!force && payload === RT.lastSignature && now - RT.lastHeartbeat < HEARTBEAT_MS) return;
+    // カードがある間は内容が同じでも毎回送る。限速で後回しにされたカードが
+    // 次の走査で再評価されず、15秒のハートビートまで待たされるのを防ぐため。
+    // カードが無いときだけ従来どおり送信を抑えて省電力にする。
+    if (!force && !cards.length && payload === RT.lastSignature && now - RT.lastHeartbeat < HEARTBEAT_MS) return;
     RT.lastSignature = payload;
     RT.lastHeartbeat = now;
     try { window.MuseApprove.onCards(payload); } catch (e) { /* bridge is optional */ }
@@ -502,7 +505,12 @@
         if (isClickable(entry.node)) entry.node.click();
         return;
       }
-      if (RT.settleUntil.get(entry.body) > Date.now()) return;
+      // 直前のクリック直後で触れない場合は、黙って捨てず失敗として報告する。
+      // Kotlin 側は送信時点で処理済みにしているため、無報告だと成功に見えてしまう。
+      if (RT.settleUntil.get(entry.body) > Date.now()) {
+        notifyResult(action.c, 'failed');
+        return;
+      }
       RT.settleUntil.set(entry.body, Date.now() + SETTLE_MS);
       clickAllow(entry, !!action.p).then(function (kind) {
         notifyResult(action.c, kind);

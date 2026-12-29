@@ -58,6 +58,39 @@ class ApprovalEngineTest {
     }
 
     @Test
+    fun expanding_a_preview_does_not_block_approval_clicks() {
+        val engine = ApprovalEngine()
+
+        // 同じ評価でプレビュー展開と承認クリックの両方が出る。
+        val outcome = engine.evaluate(
+            listOf(
+                card("Open example.com?", token = 7, preview = true),
+                card("Open github.com?", token = 1),
+            ),
+            all,
+            now = 100_000L,
+        )
+        assertEquals(7, outcome.expandToken)
+        assertEquals(1, outcome.clicks.size)
+        assertEquals(1, outcome.clicks[0].token)
+
+        // 展開同士は従来どおり最小間隔で抑える。
+        val tooSoon = engine.evaluate(
+            listOf(card("Open gitlab.com?", token = 8, preview = true)),
+            all,
+            now = 100_100L,
+        )
+        assertNull(tooSoon.expandToken)
+
+        val later = engine.evaluate(
+            listOf(card("Open gitlab.com?", token = 8, preview = true)),
+            all,
+            now = 100_700L,
+        )
+        assertEquals(8, later.expandToken)
+    }
+
+    @Test
     fun dry_run_records_the_plan_without_clicking_or_marking_it_handled() {
         val engine = ApprovalEngine()
         val dry = all.copy(dryRun = true)

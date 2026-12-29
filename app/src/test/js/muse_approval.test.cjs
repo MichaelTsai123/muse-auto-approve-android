@@ -118,3 +118,62 @@ test('continuous streaming in a long chat still scans without busy-looping', asy
   assert.ok(scans <= 6, `expected coalesced scans during streaming, got ${scans}`);
   assert.equal(await page.evaluate(() => cards.length), 1);
 });
+
+test('pending cards are re-reported every scan and settle-blocked clicks report failure', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main><section id="card">Website request
+      <button>Deny</button><button id="once">Allow once</button>
+    </section></main>`);
+  await page.evaluate(() => {
+    window.reports = 0;
+    window.results = [];
+    window.clicks = [];
+    window.MuseApprove = {
+      onCards: json => { window.reports++; window.cards = JSON.parse(json); },
+      onClickResult: (id, kind) => window.results.push([id, kind]),
+    };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const pending = await page.evaluate(async () => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: false, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    // The payload never changes, but a pending card must be re-reported on
+    // every scan so a rate-limited card is re-evaluated instead of waiting
+    // for the 15 s heartbeat.
+    rt.scan(true);
+    const afterFirst = reports;
+    rt.scan();
+    rt.scan();
+    // A second command for the same card inside the settle window must
+    // report failure instead of being silently dropped, and must not click.
+    const token = cards[0].t;
+    rt.applyCommands([{ t: token, p: false, c: 'first' }]);
+    rt.applyCommands([{ t: token, p: false, c: 'second' }]);
+    await Promise.resolve();
+    return { afterFirst, reports, clicks, results };
+  });
+  assert.equal(pending.reports, pending.afterFirst + 2);
+  assert.deepEqual(pending.clicks, ['once']);
+  assert.deepEqual(pending.results, [['second', 'failed'], ['first', 'once']]);
+
+  // With no cards left, unchanged reports are suppressed again.
+  const empty = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    document.getElementById('card').remove();
+    rt.scan();
+    const afterRemoval = reports;
+    rt.scan();
+    rt.scan();
+    return { afterRemoval, reports, cards };
+  });
+  assert.equal(empty.reports, empty.afterRemoval);
+  assert.deepEqual(empty.cards, []);
+});

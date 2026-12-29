@@ -41,6 +41,9 @@ class ApprovalEngine(
     private val plannedLogs = HashSet<String>()
     private var lastClickAt = 0L
 
+    /** プレビュー展開専用の間隔。承認クリックの間隔とは別に数える。 */
+    private var lastExpandAt = 0L
+
     init {
         // プロセスが再生成されても、直前に押した承認を再度押さないようにする。
         handledIds.putAll(initialHandled)
@@ -68,6 +71,7 @@ class ApprovalEngine(
             allowOnceKeys.clear()
             plannedLogs.clear()
             lastClickAt = 0L
+            lastExpandAt = 0L
         }
     }
 
@@ -110,10 +114,14 @@ class ApprovalEngine(
                     is PolicyDecision.Auto -> {
                         if (card.preview) {
                             // 畳まれた承認は開くだけ。開いた結果は次の走査で本体として現れる。
-                            if (settings.openBackground && expandToken == null && canClick) {
+                            // 展開は承認ではないので、承認クリックの間隔・予算とは別に
+                            // 同じ最小間隔で数える。展開同士の連打は従来どおり抑えるが、
+                            // 展開が承認を、承認が展開を待たせることはなくなる。
+                            if (settings.openBackground && expandToken == null &&
+                                now - lastExpandAt >= MIN_CLICK_INTERVAL_MS
+                            ) {
                                 expandToken = card.token
-                                lastClickAt = now
-                                canClick = false
+                                lastExpandAt = now
                             }
                             continue
                         }
