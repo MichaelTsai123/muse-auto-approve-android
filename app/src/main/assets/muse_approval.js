@@ -14,6 +14,8 @@
 
   var CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"]:not([data-hatch-background-approval-surface="true"])';
   var BACKGROUND_CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"][data-hatch-background-approval-surface="true"]';
+  var APPROVAL_SURFACE_SELECTOR =
+    '[data-testid="hatch-inline-approval-card"], [data-hatch-approval-surface], [data-hatch-background-approval-surface]';
   var PANEL_CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"][data-hatch-approval-surface="panel"]';
   var SUB_APPROVAL_SELECTOR = '[role="button"][aria-expanded]';
   var PRIMARY_SELECTOR = '[data-hatch-approval-primary-action="true"]';
@@ -306,13 +308,13 @@
     };
   }
 
-  function previewDescriptor(preview, surface) {
+  function previewDescriptor(preview, surface, reviewRow) {
     var token = tokenFor(preview);
     RT.tokens.set(token, {
-      node: preview, body: preview, buttons: null, preview: true
+      node: preview, body: preview, buttons: null, preview: true, reviewRow: reviewRow
     });
     // ID・policy はカード本体側に付いていることがあるので、近い祖先も見る。
-    var holder = preview.closest('[data-testid="hatch-inline-approval-card"]') || preview;
+    var holder = reviewRow || preview.closest('[data-testid="hatch-inline-approval-card"]') || preview;
     function attr(name) {
       return preview.getAttribute(name) || holder.getAttribute(name) || '';
     }
@@ -359,6 +361,26 @@
     var label = buttonLabel(el);
     if (RT.regex && (RT.regex.once.test(label) || RT.regex.always.test(label) || RT.regex.deny.test(label))) return false;
     return !NON_EXPAND_LABEL.test(label);
+  }
+
+  // Compact review row observed on Android: a marked div with separate
+  // title and action wrappers. Its native review button has no aria-expanded.
+  function markedReviewButton(row) {
+    if (!RT.regex || row.tagName !== 'DIV' || !matchesAny(row, APPROVAL_SURFACE_SELECTOR) ||
+        row.childElementCount !== 2 || row.querySelector(PRIMARY_SELECTOR)) return null;
+    var first = row.firstElementChild;
+    var last = row.lastElementChild;
+    if (first.tagName !== 'DIV' || last.tagName !== 'DIV' ||
+        first.childElementCount !== 1 || last.childElementCount !== 1) return null;
+    var title = first.firstElementChild;
+    var button = last.firstElementChild;
+    if (title.tagName !== 'P' || button.tagName !== 'BUTTON' ||
+        row.querySelectorAll(BUTTON_SELECTOR + ', a[href]').length !== 1) return null;
+    if (button.hasAttribute('aria-expanded') || button.hasAttribute('aria-haspopup') ||
+        button.hasAttribute('aria-controls') || button.closest('[hidden], [inert], [aria-hidden="true"]') ||
+        (button.form && button.type === 'submit')) return null;
+    return REVIEW_ROW_TEXT.test(title.textContent || '') &&
+      REVIEW_ACTION_TEXT.test(buttonLabel(button)) && isClickable(button) ? button : null;
   }
 
   // 畳まれた承認行を開くためのクリック先。確認済みの切換控件だけを返し、
@@ -496,6 +518,14 @@
         if (overlapsCollected(row)) continue;
         pushCard(previewDescriptor(row, 'collapsed'), row);
       }
+    }
+
+    var markedRows = document.querySelectorAll(APPROVAL_SURFACE_SELECTOR);
+    for (var m = 0; m < markedRows.length; m++) {
+      var markedRow = markedRows[m];
+      if (overlapsCollected(markedRow)) continue;
+      var review = markedReviewButton(markedRow);
+      if (review) pushCard(previewDescriptor(review, 'review', markedRow), markedRow);
     }
 
     return out;
@@ -785,7 +815,10 @@
           notifyResult(action.c, 'expand-rejected:not-preview');
           return;
         }
-        if (!isExpandToggle(entry.node)) {
+        var stillValid = entry.reviewRow
+          ? markedReviewButton(entry.reviewRow) === entry.node
+          : isExpandToggle(entry.node);
+        if (!stillValid) {
           RT.diag.expandRejected = 'revalidate';
           notifyResult(action.c, 'expand-rejected:revalidate');
           reportDiagnostics();
@@ -926,9 +959,7 @@
       popup: el.hasAttribute('aria-haspopup') && el.getAttribute('aria-haspopup') !== 'false',
       tabStop: el.tabIndex >= 0,
       primary: matchesAny(el, PRIMARY_SELECTOR),
-      approvalSurface: el.hasAttribute('data-hatch-background-approval-surface') ||
-        el.hasAttribute('data-hatch-approval-surface') ||
-        el.getAttribute('data-testid') === 'hatch-inline-approval-card',
+      approvalSurface: matchesAny(el, APPROVAL_SURFACE_SELECTOR),
       children: Math.min(1000, el.childElementCount),
       textLength: Math.min(1000, (el.textContent || '').length)
     };

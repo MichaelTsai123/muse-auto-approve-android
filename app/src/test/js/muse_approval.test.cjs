@@ -727,3 +727,50 @@ test('ambiguous chat ids and unverified pending URLs cannot switch chats', async
     return [clicks, s.pendingApprovals, s.pendingWithChatId, s.pendingWithUniqueRow];
   }), [0, 2, 1, 0]);
 });
+
+test('a marked compact review row without aria-expanded opens through the expand path', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 406, height: 720 } });
+  await page.setContent(`
+    <div id="unmarked"><div><p>一項工作需要檢閱</p></div><div><button><span>檢閱</span></button></div></div>
+    <div id="row" data-hatch-approval-surface="panel">
+      <div><p>一項工作需要檢閱</p></div><div><button id="review"><span>檢閱</span></button></div>
+    </div>
+    <div data-testid="hatch-inline-approval-card">
+      <div><p>一項工作需要檢閱</p></div><div><button data-hatch-approval-primary-action="true"><span>檢閱</span></button></div>
+    </div>
+  `);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.closest('button').id));
+    document.getElementById('review').addEventListener('click', () => {
+      document.getElementById('row').outerHTML =
+        '<section data-testid="hatch-inline-approval-card">Website request' +
+        '<button>Deny</button><button id="once">Allow once</button></section>';
+    });
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const result = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    const patterns = { once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request' };
+    rt.configure({ enabled: true, dryRun: true, openBackground: true, patterns });
+    rt.scan(true);
+    const previews = cards.filter(c => c.preview);
+    const token = previews[0]?.t;
+    rt.applyCommands([{ t: token, a: 'expand' }]);
+    rt.configure({ enabled: true, emergencyStopped: true, openBackground: true, patterns });
+    rt.applyCommands([{ t: token, a: 'expand' }]);
+    rt.configure({ enabled: true, openBackground: true, patterns });
+    const row = document.getElementById('row');
+    row.removeAttribute('data-hatch-approval-surface');
+    rt.applyCommands([{ t: token, a: 'expand' }]);
+    const gatedClicks = clicks.slice();
+    row.setAttribute('data-hatch-approval-surface', 'panel');
+    rt.applyCommands([{ t: token, a: 'expand' }]);
+    rt.scan(true);
+    return { surfaces: previews.map(c => c.surface), gatedClicks, clicks, full: cards.some(c => c.hasOnce && !c.preview) };
+  });
+  assert.deepEqual(result, { surfaces: ['review'], gatedClicks: [], clicks: ['review'], full: true });
+});
