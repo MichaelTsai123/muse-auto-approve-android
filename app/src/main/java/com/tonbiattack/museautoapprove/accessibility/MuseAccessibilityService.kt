@@ -55,6 +55,9 @@ class MuseAccessibilityService : AccessibilityService() {
             settingsRepository.settings.collect { current ->
                 settings = current
                 if (!current.officialDetectionEnabled || current.emergencyStopped) {
+                    // 予約済みの遅延走査も止める。残すと停用後に走査と通知が復活する。
+                    handler.removeCallbacks(delayedScan)
+                    scanPending = false
                     handler.removeCallbacks(cancelNotification)
                     cancelPending = false
                     notifier.cancel()
@@ -91,6 +94,8 @@ class MuseAccessibilityService : AccessibilityService() {
     }
 
     private fun scanNow() {
+        // 遅延実行の間に設定が切られた場合に備え、実行直前にもう一度確認する。
+        if (!settings.officialDetectionEnabled || settings.emergencyStopped) return
         lastScanAt = SystemClock.elapsedRealtime()
         val detected = detectInOfficialWindows()
         if (detected) {
@@ -119,19 +124,10 @@ class MuseAccessibilityService : AccessibilityService() {
         }
         if (windowList.isNullOrEmpty()) {
             // ウィンドウ一覧が取れない端末では従来どおり前面ウィンドウだけ見る。
-            val root = rootInActiveWindow ?: return false
-            return try {
-                root.packageName?.toString() == OfficialApprovalDetector.OFFICIAL_PACKAGE &&
-                    OfficialApprovalDetector.detect(
-                        OfficialApprovalDetector.OFFICIAL_PACKAGE,
-                        collectNodes(root),
-                    ).detected
-            } finally {
-                @Suppress("DEPRECATION")
-                root.recycle()
-            }
+            return detectInActiveWindow()
         }
         var detected = false
+        var sawOfficialRoot = false
         for (window in windowList) {
             try {
                 if (detected) continue
@@ -142,6 +138,7 @@ class MuseAccessibilityService : AccessibilityService() {
                 } ?: continue
                 try {
                     if (root.packageName?.toString() != OfficialApprovalDetector.OFFICIAL_PACKAGE) continue
+                    sawOfficialRoot = true
                     detected = OfficialApprovalDetector.detect(
                         OfficialApprovalDetector.OFFICIAL_PACKAGE,
                         collectNodes(root),
@@ -155,7 +152,24 @@ class MuseAccessibilityService : AccessibilityService() {
                 window.recycle()
             }
         }
+        // 一覧は取れても公式アプリの root が無い端末（小窓実装の差など）では、
+        // 前面ウィンドウへフォールバックする。公式 root を読めた場合はしない。
+        if (!detected && !sawOfficialRoot) return detectInActiveWindow()
         return detected
+    }
+
+    private fun detectInActiveWindow(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            root.packageName?.toString() == OfficialApprovalDetector.OFFICIAL_PACKAGE &&
+                OfficialApprovalDetector.detect(
+                    OfficialApprovalDetector.OFFICIAL_PACKAGE,
+                    collectNodes(root),
+                ).detected
+        } finally {
+            @Suppress("DEPRECATION")
+            root.recycle()
+        }
     }
 
     private fun scheduleCancel() {
@@ -198,6 +212,8 @@ class MuseAccessibilityService : AccessibilityService() {
         )
 
         for (index in 0 until node.childCount) {
+            // 上限に達したら getChild の跨プロセス呼び出し自体を止める。
+            if (out.size >= MAX_NODES) break
             val child = node.getChild(index) ?: continue
             try {
                 visit(child, depth + 1, clickable, out)

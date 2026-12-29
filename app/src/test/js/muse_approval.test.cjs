@@ -162,7 +162,9 @@ test('pending cards are re-reported every scan and settle-blocked clicks report 
   });
   assert.equal(pending.reports, pending.afterFirst + 2);
   assert.deepEqual(pending.clicks, ['once']);
-  assert.deepEqual(pending.results, [['second', 'failed'], ['first', 'once']]);
+  // 'blocked' means the click definitely did not run, so Kotlin can restore
+  // the attempt count and any allow-once grant before the next scan.
+  assert.deepEqual(pending.results, [['second', 'blocked'], ['first', 'once']]);
 
   // With no cards left, unchanged reports are suppressed again.
   const empty = await page.evaluate(() => {
@@ -227,4 +229,283 @@ test('background and collapsed approval rows are collected as previews and expan
   assert.equal(afterExpand.inline, true);
   assert.equal(afterExpand.hasOnce, true);
   assert.deepEqual(afterExpand.clicks, ['bg-row', 'once']);
+});
+
+test('expand never clicks sort, copy-link, or settings rows', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main>
+      <section>
+        <div data-testid="hatch-inline-approval-card" data-hatch-approval-surface="panel">
+          Website request <button>Deny</button><button>Allow once</button>
+        </div>
+        <button id="panel-sort" aria-expanded="false">排序</button>
+        <button id="panel-copy" aria-expanded="false">複製連結</button>
+        <button id="panel-settings" aria-expanded="false">一般網站設定</button>
+        <button id="panel-row" aria-expanded="false">需要批准：執行操作</button>
+      </section>
+      <section data-testid="hatch-inline-approval-card"
+               data-hatch-background-approval-surface="true">
+        <button id="bg-sort">排序</button>
+        <button id="bg-copy">複製連結</button>
+        <button id="bg-settings">一般網站設定</button>
+      </section>
+      <section data-testid="hatch-inline-approval-card"
+               data-hatch-background-approval-surface="true">
+        <button id="bg-primary" aria-expanded="false"
+                data-hatch-approval-primary-action="true"></button>
+        <button>Deny</button>
+      </section>
+      <button id="row-sort" aria-expanded="false">排序</button>
+      <button id="row-copy" aria-expanded="false">複製連結</button>
+      <button id="row-settings" aria-expanded="false">網站請求設定</button>
+      <button id="row-valid" aria-expanded="false">需要核准：存取網站</button>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const previews = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request|網站|請求'
+    } });
+    rt.scan(true);
+    return cards.filter(c => c.preview).map(c => ({ surface: c.surface, text: c.text, t: c.t }));
+  });
+  // Only the two genuine approval rows are previews. The background card
+  // without a toggle and the primary-action-only card produce none.
+  assert.deepEqual(previews.map(p => p.surface), ['panel', 'collapsed']);
+
+  const clicks = await page.evaluate(tokens => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    // Even if Kotlin asks to expand every preview, only the genuine
+    // approval rows may be clicked.
+    tokens.forEach(token => rt.applyCommands([{ t: token, a: 'expand' }]));
+    return window.clicks;
+  }, previews.map(p => p.t));
+  assert.deepEqual(clicks, ['panel-row', 'row-valid']);
+});
+
+test('dry run and emergency stop never expand, and duplicate ids are collected once', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main>
+      <section data-testid="hatch-inline-approval-card" data-maa-approval-id="dup">
+        Website request <button>Deny</button><button>Allow once</button>
+      </section>
+      <section data-testid="hatch-inline-approval-card" data-maa-approval-id="dup">
+        Website request <button>Deny</button><button>Allow once</button>
+      </section>
+      <button id="row" aria-expanded="false">需要批准：執行操作</button>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    // markItems derives approvalId from React props, so give both cards the
+    // same approval object id.
+    document.querySelectorAll('[data-testid="hatch-inline-approval-card"]').forEach(el => {
+      el.__reactFiber$test = { memoizedProps: { approval: { approvalId: 'dup' } } };
+    });
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const result = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    const patterns = {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    };
+    rt.configure({ enabled: true, dryRun: true, patterns });
+    rt.scan(true);
+    const inlineCount = cards.filter(c => !c.preview).length;
+    const preview = cards.find(c => c.preview);
+    rt.applyCommands([{ t: preview.t, a: 'expand' }]);
+    const afterDryRun = clicks.slice();
+    rt.configure({ enabled: true, emergencyStopped: true, patterns });
+    rt.scan(true);
+    rt.applyCommands([{ t: cards.find(c => c.preview).t, a: 'expand' }]);
+    const afterEmergency = clicks.slice();
+    rt.configure({ enabled: true, patterns });
+    rt.scan(true);
+    rt.applyCommands([{ t: cards.find(c => c.preview).t, a: 'expand' }]);
+    return { inlineCount, afterDryRun, afterEmergency, clicks };
+  });
+  assert.equal(result.inlineCount, 1);
+  assert.deepEqual(result.afterDryRun, []);
+  assert.deepEqual(result.afterEmergency, []);
+  assert.deepEqual(result.clicks, ['row']);
+});
+
+test('auto-switches inside the WebView to the chat holding the pending card', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main id="app">
+      <div data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="chat-1">
+        <span title="目前對話">目前對話</span>
+      </div>
+      <div id="row-2" data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="chat-2">
+        <span title="有卡對話">有卡對話</span>
+      </div>
+      <div id="thread">目前對話內容，沒有卡</div>
+      <textarea id="composer"></textarea>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    document.getElementById('app').__reactFiber$test = {
+      memoizedProps: { client: { getQueryCache: () => ({ getAll: () => [{
+        state: { data: {
+          pending: [{ approvalId: 'a1', chatId: 'chat-2' }],
+          recent: []
+        } }
+      }] }) } }
+    };
+    document.getElementById('row-2').addEventListener('click', () => {
+      document.getElementById('thread').innerHTML =
+        '<section data-testid="hatch-inline-approval-card" data-maa-approval-id="a1">' +
+        'Website request <button>Deny</button><button id="once">Allow once</button></section>';
+      document.querySelector('[data-testid="hatch-inline-approval-card"]')
+        .__reactFiber$test = { memoizedProps: { approval: { approvalId: 'a1' } } };
+    });
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const result = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    const patterns = {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    };
+    // Gates closed: auto-switch setting off (default/original mode), dry run,
+    // emergency stop, openBackground off, and typing must all prevent it.
+    rt.configure({ enabled: true, openBackground: true, patterns });
+    rt.scan(true);
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, dryRun: true, patterns });
+    rt.scan(true);
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, emergencyStopped: true, patterns });
+    rt.scan(true);
+    rt.configure({ enabled: true, openBackground: false, autoSwitchChat: true, patterns });
+    rt.scan(true);
+    const composer = document.getElementById('composer');
+    composer.value = '打字中';
+    composer.focus();
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, patterns });
+    rt.scan(true);
+    const clicksWhileGated = clicks.slice();
+    composer.value = '';
+    composer.blur();
+    // Gates open: the matching chat row is clicked, then the same-id card
+    // appears and is the one approved.
+    rt.scan(true);
+    const clicksAfterSwitch = clicks.slice();
+    rt.scan(true);
+    const card = cards.find(c => c.approvalId === 'a1');
+    if (card) rt.applyCommands([{ t: card.t, p: false }]);
+    return { clicksWhileGated, clicksAfterSwitch, clicks, found: !!card };
+  });
+  assert.deepEqual(result.clicksWhileGated, []);
+  assert.deepEqual(result.clicksAfterSwitch, ['row-2']);
+  assert.equal(result.found, true);
+  assert.deepEqual(result.clicks, ['row-2', 'once']);
+});
+
+test('pending approval without a matching chat is never guessed', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main id="app">
+      <div id="row-1" data-testid="hatch-thread-row" data-slot="context-menu-trigger">
+        <span title="需要批准的對話">需要批准的對話</span>
+      </div>
+      <div>目前對話內容，沒有卡</div>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    document.getElementById('app').__reactFiber$test = {
+      memoizedProps: { client: { getQueryCache: () => ({ getAll: () => [{
+        state: { data: {
+          // No chat identifier fields at all: switching must not guess.
+          pending: [{ approvalId: 'a1' }],
+          recent: []
+        } }
+      }] }) } }
+    };
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const clicks = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    rt.scan(true);
+    rt.scan(true);
+    return window.clicks;
+  });
+  assert.deepEqual(clicks, []);
+});
+
+test('hidden small window keeps low-frequency scans and bursts on return', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main><section>Website request
+      <button>Deny</button><button id="once">Allow once</button>
+    </section></main>`);
+  await page.evaluate(() => {
+    window.reports = 0;
+    window.MuseApprove = { onCards: json => { window.reports++; window.cards = JSON.parse(json); } };
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, openBackground: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    rt.scan(true);
+    window.reports = 0;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  // Hidden: no busy loop, but a low-frequency scan still happens so a card
+  // can be approved while the small window stays tucked away.
+  await page.clock.runFor(4900);
+  const hiddenEarly = await page.evaluate(() => reports);
+  await page.clock.runFor(200);
+  const hiddenLater = await page.evaluate(() => reports);
+  assert.ok(hiddenLater > hiddenEarly, `expected hidden scan, got ${hiddenEarly} -> ${hiddenLater}`);
+  assert.ok(hiddenLater <= 2, `hidden scans must stay low-frequency, got ${hiddenLater}`);
+
+  // Pulled out for ~2 seconds: immediate scan plus burst follow-ups,
+  // without waiting for the periodic timer.
+  await page.evaluate(() => {
+    window.reports = 0;
+    delete document.visibilityState;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const immediate = await page.evaluate(() => reports);
+  assert.ok(immediate >= 1, 'return to foreground must scan immediately');
+  await page.clock.runFor(1200);
+  const afterBurst = await page.evaluate(() => reports);
+  assert.ok(afterBurst >= 3, `expected burst scans within 2s, got ${afterBurst}`);
 });

@@ -305,4 +305,82 @@ class ApprovalEngineTest {
 
         assertTrue(outcome.clicks.isEmpty())
     }
+
+    @Test
+    fun dry_run_never_expands_previews() {
+        val outcome = ApprovalEngine().evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(dryRun = true),
+            now = 100_000L,
+        )
+        assertNull(outcome.expandToken)
+        assertTrue(outcome.clicks.isEmpty())
+    }
+
+    @Test
+    fun unexpandable_preview_backs_off_and_does_not_block_the_next_card() {
+        val engine = ApprovalEngine()
+        val stuck = card("Open example.com?", token = 7, preview = true, approvalId = "stuck")
+        val next = card("Open github.com?", token = 8, preview = true, approvalId = "next")
+
+        // 1回目: 先頭の preview を展開する。
+        assertEquals(7, engine.evaluate(listOf(stuck, next), all, now = 100_000L).expandToken)
+        // 退避中は先頭を飛ばして次のカードを展開する。
+        assertEquals(8, engine.evaluate(listOf(stuck, next), all, now = 101_000L).expandToken)
+        // どちらも退避中なら何も展開しない。
+        assertNull(engine.evaluate(listOf(stuck, next), all, now = 102_000L).expandToken)
+    }
+
+    @Test
+    fun settle_blocked_click_restores_allow_once_and_attempts() {
+        val engine = ApprovalEngine()
+        val settings = AppSettings(enabled = false)
+        val waiting = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 10_000L,
+        )
+        engine.allowOnce(waiting.pending.single().key)
+        val sent = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 11_000L,
+        )
+        assertEquals(1, sent.clicks.size)
+
+        // settle で確実に押されなかった: 次の走査で同じ承認を再試行できる。
+        engine.onClickResult(sent.clicks.single().clickId, "blocked")
+        val retry = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 12_000L,
+        )
+        assertEquals(1, retry.clicks.size)
+        assertEquals("once", retry.logs.single().selected)
+    }
+
+    @Test
+    fun ambiguous_click_failure_does_not_restore_allow_once() {
+        val engine = ApprovalEngine()
+        val settings = AppSettings(enabled = false)
+        val waiting = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 10_000L,
+        )
+        engine.allowOnce(waiting.pending.single().key)
+        val sent = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 11_000L,
+        )
+        // クリック済みの可能性がある失敗では戻さない（二重クリック防止）。
+        engine.onClickResult(sent.clicks.single().clickId, "failed")
+        val retry = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 20_000L,
+        )
+        assertTrue(retry.clicks.isEmpty())
+    }
 }

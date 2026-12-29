@@ -87,7 +87,8 @@ class OfficialApprovalDetectorTest {
     fun traditional_chinese_login_screen_is_ignored() {
         val result = detect(
             OfficialNode("登入"),
-            OfficialNode("密碼"),
+            OfficialNode("電子郵件", editable = true),
+            OfficialNode("密碼", editable = true),
             OfficialNode("允許", clickable = true),
             OfficialNode("拒絕", clickable = true),
         )
@@ -166,5 +167,39 @@ class OfficialApprovalDetectorTest {
             OfficialNode("Don't allow"),
         )
         assertFalse(result.detected)
+    }
+
+    @Test
+    fun allow_once_with_deny_is_detected_without_allow_always() {
+        val result = detect(
+            OfficialNode("需要批准"),
+            OfficialNode("只允許一次", clickable = true),
+            OfficialNode("拒絕", clickable = true),
+        )
+        assertTrue(result.detected)
+        assertTrue(result.allowOnce)
+    }
+
+    @Test
+    fun distant_labels_do_not_combine_into_a_fake_card() {
+        val filler = (1..40).map { OfficialNode("聊天內容 $it") }
+        val result = detect(
+            OfficialNode("允許", clickable = true),
+            *filler.toTypedArray(),
+            OfficialNode("權限"),
+            OfficialNode("拒絕", clickable = true),
+        )
+        assertFalse(result.detected)
+    }
+
+    @Test
+    fun chat_mentioning_login_does_not_hide_a_real_card() {
+        val result = detect(
+            OfficialNode("剛才登入時密碼好像打錯了"),
+            OfficialNode("需要批准"),
+            OfficialNode("允許", clickable = true),
+            OfficialNode("拒絕", clickable = true),
+        )
+        assertTrue(result.detected)
     }
 }

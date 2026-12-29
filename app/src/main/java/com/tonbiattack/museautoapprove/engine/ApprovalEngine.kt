@@ -44,6 +44,22 @@ class ApprovalEngine(
     /** プレビュー展開専用の間隔。承認クリックの間隔とは別に数える。 */
     private var lastExpandAt = 0L
 
+    /** preview ごとの展開試行。開けないカードが後続を塞がないよう上限と退避を持つ。 */
+    private data class ExpandAttempt(val count: Int, val nextAt: Long)
+
+    private val expandAttempts = HashMap<String, ExpandAttempt>()
+
+    /** 送信済みクリックの記録。settle で確実に押されなかった場合に巻き戻すため。 */
+    private data class SentClick(
+        val key: String,
+        val countKey: String,
+        val approvalId: String,
+        val once: Boolean,
+        val sentAt: Long,
+    )
+
+    private val sentClicks = HashMap<String, SentClick>()
+
     init {
         // プロセスが再生成されても、直前に押した承認を再度押さないようにする。
         handledIds.putAll(initialHandled)
@@ -55,6 +71,31 @@ class ApprovalEngine(
     /** 手動承認待ちの1件に「今回だけ許可」を付ける。次の評価でクリック対象になる。 */
     fun allowOnce(key: String) {
         synchronized(this) { allowOnceKeys.add(key) }
+    }
+
+    /**
+     * JS 側の結果報告。kind="blocked" は settle 中でクリックが確実に実行されて
+     * いない場合だけ送られるので、そのとき限り試行回数・処理済み記録・
+     * 「今回だけ許可」を戻し、次の走査で再試行できるようにする。
+     * それ以外の失敗はクリック済みの可能性があるため何も戻さない
+     * （二重クリックの方が、再試行が遅れるより危険なため）。
+     */
+    fun onClickResult(clickId: String, kind: String) {
+        synchronized(this) {
+            val sent = sentClicks.remove(clickId) ?: return
+            if (kind != "blocked") return
+            val attempts = clickCounts[sent.countKey] ?: 0
+            if (attempts <= 1) clickCounts.remove(sent.countKey) else clickCounts[sent.countKey] = attempts - 1
+            if (handledKeys[sent.key] == sent.sentAt) {
+                handledKeys.remove(sent.key)
+            }
+            if (sent.approvalId.isNotEmpty() && handledIds[sent.approvalId] == sent.sentAt) {
+                handledIds.remove(sent.approvalId)
+            }
+            onHandledChanged(handledIds + handledKeys)
+            if (sent.once) allowOnceKeys.add(sent.key)
+            recentClicks.remove(sent.sentAt)
+        }
     }
 
     /** 設定を切ったときや画面遷移時に、待機中の一覧だけ捨てる。 */
@@ -70,6 +111,8 @@ class ApprovalEngine(
             waiting.clear()
             allowOnceKeys.clear()
             plannedLogs.clear()
+            expandAttempts.clear()
+            sentClicks.clear()
             lastClickAt = 0L
             lastExpandAt = 0L
         }
@@ -96,6 +139,7 @@ class ApprovalEngine(
             var expandToken: Int? = null
             val nextWaiting = LinkedHashMap<String, PendingApproval>()
             val seen = HashSet<String>()
+            val seenExpandKeys = HashSet<String>()
 
             for (card in cards) {
                 val parsed = CardParser.parse(card.text, card.heading, card.policy, card.site)
@@ -110,13 +154,28 @@ class ApprovalEngine(
                     // 展開は承認ではないので、判定が Manual でも・解析が UNKNOWN でも、
                     // 明確な承認 surface から来た preview は開く。開いた結果は次の走査で
                     // 本体として現れ、そこで通常の核准規則にかかる。
-                    // 展開同士は承認クリックとは別の最小間隔で抑える。
+                    // 展開同士は承認クリックとは別の最小間隔で抑える。乾跑では
+                    // ページをクリックしない約束なので展開もしない。
+                    // 開けない preview は回数上限と退避で諦め、後ろのカードを
+                    // 塞がない（このカードを飛ばして次を評価する）。
+                    val expandKey = card.approvalId.ifEmpty { key }
+                    seenExpandKeys.add(expandKey)
                     val expandable = settings.openBackground && !settings.emergencyStopped &&
-                        (settings.enabled || once)
+                        !settings.dryRun && (settings.enabled || once)
                     if (expandable) {
-                        if (expandToken == null && now - lastExpandAt >= MIN_CLICK_INTERVAL_MS) {
+                        val attempt = expandAttempts[expandKey]
+                        val exhausted = attempt != null &&
+                            (attempt.count >= MAX_EXPAND_ATTEMPTS || now < attempt.nextAt)
+                        if (!exhausted && expandToken == null &&
+                            now - lastExpandAt >= MIN_CLICK_INTERVAL_MS
+                        ) {
                             expandToken = card.token
                             lastExpandAt = now
+                            val count = (attempt?.count ?: 0) + 1
+                            expandAttempts[expandKey] = ExpandAttempt(
+                                count = count,
+                                nextAt = now + EXPAND_BACKOFF_MS * count,
+                            )
                         }
                         continue
                     }
@@ -183,6 +242,7 @@ class ApprovalEngine(
                             selected = if (once) "once" else "",
                         )
                         if (once) allowOnceKeys.remove(key)
+                        sentClicks[logId] = SentClick(key, countKey, card.approvalId, once, now)
                         recordHandled(card, key, now)
                         clickCounts[countKey] = attempts + 1
                         recentClicks.add(now)
@@ -217,6 +277,8 @@ class ApprovalEngine(
                 )
             }
 
+            // 消えた preview の展開試行は捨てる（同じ承認が再び出たら最初から数える）。
+            expandAttempts.keys.retainAll(seenExpandKeys)
             waiting.clear()
             waiting.putAll(nextWaiting)
             Outcome(
@@ -291,6 +353,8 @@ class ApprovalEngine(
         const val MIN_CLICK_INTERVAL_MS = 700L
         const val MAX_CLICKS_PER_APPROVAL = 3
         const val RETRY_AFTER_MS = 5_000L
+        const val MAX_EXPAND_ATTEMPTS = 3
+        const val EXPAND_BACKOFF_MS = 5_000L
 
         /** 再起動をまたいで復元した記録を抑止する時間。HandledStore の保存期間と揃える。 */
         const val RESTORED_TTL_MS = 10 * 60_000L

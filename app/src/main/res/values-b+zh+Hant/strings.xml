@@ -91,6 +91,8 @@
     <string name="settings_open_background_desc">一次展開一張被收起的核准卡，以便讀取內容。</string>
     <string name="settings_keep_screen_on">監控時保持螢幕開啟</string>
     <string name="settings_keep_screen_on_desc">只有在此 App 在前景且自動核准開啟時保持螢幕開啟，會增加耗電。</string>
+    <string name="settings_auto_switch_chat">自動切換到有待核准卡的對話串</string>
+    <string name="settings_auto_switch_chat_desc">其他對話串有待核准卡、目前頁面看不到時，只在本 App 小窗內部自動切過去核可，絕不切換官方 Muse App 大窗。關閉時維持原本模式，只處理目前頁面看得到的卡。小窗平常隱藏在右上、偶爾拉出來幾秒的使用方式，建議開啟此模式。</string>
     <string name="settings_dry_run">Dry run（只記錄）</string>
     <string name="settings_dry_run_desc">只記錄預計會核准的請求，不會真的點選。關閉後才會實際核准。</string>
     <string name="settings_remind">重複提醒等待中的核准</string>

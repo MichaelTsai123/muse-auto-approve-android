@@ -175,6 +175,12 @@ fun SettingsScreen(
                         onCheckedChange = { value -> controller.update { it.copy(openBackground = value) } },
                     )
                     SwitchRow(
+                        title = stringResource(R.string.settings_auto_switch_chat),
+                        description = stringResource(R.string.settings_auto_switch_chat_desc),
+                        checked = settings.autoSwitchChat,
+                        onCheckedChange = { value -> controller.update { it.copy(autoSwitchChat = value) } },
+                    )
+                    SwitchRow(
                         title = stringResource(R.string.settings_dry_run),
                         description = stringResource(R.string.settings_dry_run_desc),
                         checked = settings.dryRun,

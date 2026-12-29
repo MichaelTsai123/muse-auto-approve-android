@@ -519,6 +519,11 @@ class MuseController(private val context: Context) {
         val current = settings.value
         val config = buildJsonObject {
             put("enabled", current.enabled && !current.emergencyStopped)
+            // 展開クリックも乾跑・緊急停止では止めるため、JS 側にも渡す。
+            put("dryRun", current.dryRun)
+            put("emergencyStopped", current.emergencyStopped)
+            put("openBackground", current.openBackground)
+            put("autoSwitchChat", current.autoSwitchChat)
             putJsonObject("patterns") {
                 put("always", Patterns.ALWAYS.pattern)
                 put("once", Patterns.ONCE.pattern)
@@ -601,6 +606,8 @@ class MuseController(private val context: Context) {
     }
 
     private fun onClickResult(clickId: String, kind: String) {
+        // settle で確実に押されなかった分は、試行回数と「今回だけ許可」を戻す。
+        engine.onClickResult(clickId, kind)
         historyRepo.update(clickId) { entry ->
             when (kind) {
                 "always", "once" -> entry.copy(result = LogResult.ALLOWED, selected = kind)

@@ -91,6 +91,8 @@
     <string name="settings_open_background_desc">折りたたまれた承認を1件ずつ展開して内容を読み取ります。</string>
     <string name="settings_keep_screen_on">監視中は画面をオンに保つ</string>
     <string name="settings_keep_screen_on_desc">このアプリが前面にあり自動承認がオンの間だけ、画面を消灯させません。電池を多く消費します。</string>
+    <string name="settings_auto_switch_chat">承認待ちのあるチャットへ自動で切り替える</string>
+    <string name="settings_auto_switch_chat_desc">ほかのチャットに承認待ちがあり現在のページに見えないとき、このアプリの小窓の中だけでチャットを切り替えます。公式Museアプリの画面には触れません。オフでは従来どおり現在のページのカードだけを処理します。小窓を普段隠して数秒だけ出す使い方では有効化がおすすめです。</string>
     <string name="settings_dry_run">ドライラン（記録のみ）</string>
     <string name="settings_dry_run_desc">承認する代わりに「承認する予定」として記録します。オフにすると実際に承認します。</string>
     <string name="settings_remind">承認待ちの通知を繰り返す</string>
