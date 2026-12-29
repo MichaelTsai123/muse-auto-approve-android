@@ -214,11 +214,14 @@
     <string name="settings_diagnostics_pending">Waiting for approval</string>
     <string name="settings_diagnostics_reports">Reports received</string>
     <string name="settings_diagnostics_previews">Collapsed previews seen</string>
-    <string name="settings_diagnostics_review_rows">Needs-review rows / anchors</string>
     <string name="settings_diagnostics_expand_clicks">Expand clicks</string>
     <string name="settings_diagnostics_last_expand">Last expand result</string>
     <string name="settings_diagnostics_error">Last error</string>
     <string name="settings_diagnostics_rescan">Scan again</string>
+    <string name="settings_diagnostics_capture">Capture WebView evidence</string>
+    <string name="settings_diagnostics_capturing">Capturing structure and recent timing…</string>
+    <string name="settings_diagnostics_capture_unavailable">No WebView snapshot. Return to the Muse page and try again.</string>
+    <string name="settings_diagnostics_copy">Copy report</string>
 
     <!-- Quick settings tile -->
     <string name="tile_label">Auto approve</string>

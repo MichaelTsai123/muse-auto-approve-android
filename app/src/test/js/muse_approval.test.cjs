@@ -45,9 +45,12 @@ test('approval scans preserve mixed layouts and share one schedule', async t => 
     } });
     rt.scan(true);
     window.scans = 0;
-    return { client: !!rt.queryClient, once: cards.map(c => c.hasOnce), clicks };
+    return {
+      clientBeforeCapture: !!rt.queryClient, clientOnDemand: rt.captureDiagnostics().queryClient,
+      once: cards.map(c => c.hasOnce), clicks
+    };
   });
-  assert.deepEqual(state, { client: true, once: [true, true], clicks: [] });
+  assert.deepEqual(state, { clientBeforeCapture: false, clientOnDemand: true, once: [true, true], clicks: [] });
 
   // A mutation just before the periodic scan must not trigger a second pass.
   await page.clock.runFor(1800);
@@ -462,7 +465,7 @@ test('pending approval without a matching chat is never guessed', async t => {
   assert.deepEqual(clicks, []);
 });
 
-test('hidden small window keeps low-frequency scans and bursts on return', async t => {
+test('hidden small window keeps low-frequency scans and resumes without bursts', async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -496,8 +499,7 @@ test('hidden small window keeps low-frequency scans and bursts on return', async
   assert.ok(hiddenLater > hiddenEarly, `expected hidden scan, got ${hiddenEarly} -> ${hiddenLater}`);
   assert.ok(hiddenLater <= 2, `hidden scans must stay low-frequency, got ${hiddenLater}`);
 
-  // Pulled out for ~2 seconds: immediate scan plus burst follow-ups,
-  // without waiting for the periodic timer.
+  // Pulled out for ~2 seconds: immediate scan, without independent burst timers.
   await page.evaluate(() => {
     window.reports = 0;
     delete document.visibilityState;
@@ -507,10 +509,10 @@ test('hidden small window keeps low-frequency scans and bursts on return', async
   assert.ok(immediate >= 1, 'return to foreground must scan immediately');
   await page.clock.runFor(1200);
   const afterBurst = await page.evaluate(() => reports);
-  assert.ok(afterBurst >= 3, `expected burst scans within 2s, got ${afterBurst}`);
+  assert.equal(afterBurst, 1);
 });
 
-test('needs-review row above the composer expands to the approval card', async t => {
+test('a structurally marked needs-review row expands to the approval card', async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -521,7 +523,9 @@ test('needs-review row above the composer expands to the approval card', async t
       <p>這段聊天內容提到需要檢閱這個詞，但不是檢閱列。</p>
       <button id="plain-review">檢閱</button>
       <button id="sort" aria-expanded="false">排序</button>
-      <div id="review-row"><span>一項工作需要檢閱</span><button id="review-action">檢閱</button></div>
+      <div id="review-row" data-testid="hatch-inline-approval-card" data-hatch-background-approval-surface="true">
+        <span>一項工作需要檢閱</span><button id="review-action" aria-expanded="false">檢閱</button>
+      </div>
       <textarea placeholder="傳送訊息"></textarea>
     </main>`);
   await page.evaluate(() => {
@@ -565,17 +569,17 @@ test('needs-review row above the composer expands to the approval card', async t
   });
   // Only the genuine needs-review row is a preview: the bare 檢閱 button,
   // the chat text mentioning 需要檢閱, and the sort row are all ignored.
-  assert.deepEqual(result.surfaces, ['review']);
+  assert.deepEqual(result.surfaces, ['background']);
   assert.deepEqual(result.afterDryRun, []);
   assert.deepEqual(result.afterEmergency, []);
   assert.equal(result.inline, true);
   assert.deepEqual(result.clicks, ['review-action', 'once']);
 });
 
-test('needs-review row variants: div/span entry, neighbours, deep nesting, long text', async t => {
+test('unverified review shapes are diagnosed without clicking or exporting text', async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 360, height: 680 } });
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
   const longNote = '這是背景說明文字，用來模擬檢閱列帶有較長的補充描述，仍然應該被辨識為同一列。'.repeat(3);
@@ -591,7 +595,7 @@ test('needs-review row variants: div/span entry, neighbours, deep nesting, long 
         <div id="act-a" style="cursor:pointer"><span id="act-a-icon">›</span> 檢閱 </div>
       </div>
       <div id="row-b">
-        <span>一項工作需要檢閱</span>
+        <span><span>一項工作需要</span><span>檢閱</span></span>
         <button id="mic-b" aria-label="語音輸入">🎤</button>
         <span id="act-b">檢閱</span>
       </div>
@@ -619,27 +623,21 @@ test('needs-review row variants: div/span entry, neighbours, deep nesting, long 
       once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
     } });
     rt.scan(true);
-    const previews = cards.filter(c => c.preview);
-    previews.forEach(c => rt.applyCommands([{ t: c.t, a: 'expand', c: 'expand-' + c.t }]));
-    return {
-      surfaces: previews.map(c => c.surface),
-      clicks, results: window.results || [],
-      lastDiag: diag[diag.length - 1] || null
-    };
+    const before = rt.scans;
+    const evidence = rt.captureDiagnostics();
+    return { cards, clicks, evidence, scansAdded: rt.scans - before };
   });
-  // A (div entry + close neighbour + deep + long), B (span entry + mic
-  // neighbour) and C (row itself clickable) collect; D (external link),
-  // the chat mention and the bare 檢閱 button do not.
-  assert.deepEqual(result.surfaces, ['review', 'review', 'review']);
-  assert.ok(result.clicks.includes('act-a') || result.clicks.includes('act-a-icon'));
-  assert.ok(result.clicks.includes('act-b'));
-  assert.ok(result.clicks.includes('row-c') || result.clicks.includes('row-c-label'));
-  assert.ok(!result.clicks.includes('act-d'));
-  assert.ok(!result.clicks.includes('plain-review'));
-  assert.ok(!result.clicks.includes('close-a'));
-  assert.deepEqual(result.results, ['expand-clicked', 'expand-clicked', 'expand-clicked']);
-  assert.equal(result.lastDiag.reviewRows, 3);
-  assert.equal(result.lastDiag.expandClicks, 3);
+  assert.deepEqual(result.cards, []);
+  assert.deepEqual(result.clicks, []);
+  assert.equal(result.scansAdded, 0);
+  assert.equal(result.evidence.scans, 1);
+  assert.ok(result.evidence.matches.some(match => match.kind === 'title'));
+  assert.ok(result.evidence.matches.some(match => match.kind === 'action'));
+  assert.ok(result.evidence.matches.some(match => match.ancestors[0].tag === 'span'));
+  const json = JSON.stringify(result.evidence);
+  for (const secret of ['act-b', 'review-row', '需要檢閱', 'example.com', '聊天內容']) {
+    assert.ok(!json.includes(secret), secret);
+  }
 });
 
 test('stuck review preview does not block auto-switch forever', async t => {
@@ -653,7 +651,9 @@ test('stuck review preview does not block auto-switch forever', async t => {
       <div id="row-2" data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="chat-2">
         <span title="有卡對話">有卡對話</span>
       </div>
-      <div id="review-row"><span>一項工作需要檢閱</span><span id="act" style="cursor:pointer">檢閱</span></div>
+      <div id="review-row" data-testid="hatch-inline-approval-card" data-hatch-background-approval-surface="true">
+        <span>一項工作需要檢閱</span><button id="act" aria-expanded="false">檢閱</button>
+      </div>
       <textarea id="composer"></textarea>
     </main>`);
   await page.evaluate(() => {
@@ -691,4 +691,39 @@ test('stuck review preview does not block auto-switch forever', async t => {
     return clicks.slice();
   });
   assert.ok(afterWait.includes('row-2'), 'stuck preview must eventually allow switching');
+});
+
+
+test('ambiguous chat ids and unverified pending URLs cannot switch chats', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <main>
+      <button data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="same">A</button>
+      <button data-testid="hatch-thread-row" data-slot="context-menu-trigger" data-chat-id="same">B</button>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = 0;
+    document.addEventListener('click', () => clicks++);
+    window.MuseApprove = { onCards() {} };
+    document.querySelector('main').__reactFiber$test = {
+      memoizedProps: { client: { getQueryCache: () => ({ getAll: () => [{
+        state: { data: { pending: [
+          { approvalId: 'duplicate', chatId: 'same' },
+          { approvalId: 'url-only', url: '/unverified' }
+        ], recent: [] } }
+      }] }) } }
+    };
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  assert.deepEqual(await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    } });
+    rt.scan(true);
+    const s = rt.captureDiagnostics();
+    return [clicks, s.pendingApprovals, s.pendingWithChatId, s.pendingWithUniqueRow];
+  }), [0, 2, 1, 0]);
 });

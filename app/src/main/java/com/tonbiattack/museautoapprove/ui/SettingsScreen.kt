@@ -1,9 +1,14 @@
 package com.tonbiattack.museautoapprove.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -79,8 +84,41 @@ fun SettingsScreen(
     var signOutOpen by rememberSaveable { mutableStateOf(false) }
     var officialDialogOpen by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var evidenceOpen by remember { mutableStateOf(false) }
+    var evidenceLoading by remember { mutableStateOf(false) }
+    var evidence by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
+    if (evidenceOpen) {
+        val report = evidence
+        AlertDialog(
+            onDismissRequest = { evidenceOpen = false },
+            title = { Text(stringResource(R.string.settings_diagnostics_capture)) },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = report ?: stringResource(
+                            if (evidenceLoading) R.string.settings_diagnostics_capturing
+                            else R.string.settings_diagnostics_capture_unavailable,
+                        ),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                if (report != null) {
+                    TextButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("WebView diagnostics", report))
+                    }) { Text(stringResource(R.string.settings_diagnostics_copy)) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { evidenceOpen = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
     var officialServiceEnabled by remember {
         mutableStateOf(OfficialAccessibilityStatus.isEnabled(context))
     }
@@ -451,10 +489,6 @@ fun SettingsScreen(
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_pending), diagnostics.pending.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_reports), diagnostics.reports.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_previews), diagnostics.previews.toString())
-                    DiagnosticRow(
-                        stringResource(R.string.settings_diagnostics_review_rows),
-                        "${diagnostics.reviewRows} / ${diagnostics.reviewAnchors}",
-                    )
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_expand_clicks), diagnostics.expandClicks.toString())
                     diagnostics.lastExpandResult?.let { result ->
                         DiagnosticRow(stringResource(R.string.settings_diagnostics_last_expand), result)
@@ -464,6 +498,17 @@ fun SettingsScreen(
                     }
                     OutlinedButton(onClick = { controller.requestScanNow() }) {
                         Text(stringResource(R.string.settings_diagnostics_rescan))
+                    }
+                    OutlinedButton(enabled = !evidenceLoading, onClick = {
+                        evidence = null
+                        evidenceOpen = true
+                        evidenceLoading = true
+                        controller.captureReviewEvidence {
+                            evidence = it
+                            evidenceLoading = false
+                        }
+                    }) {
+                        Text(stringResource(R.string.settings_diagnostics_capture))
                     }
                 }
             }

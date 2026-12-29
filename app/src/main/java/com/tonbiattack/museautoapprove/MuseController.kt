@@ -33,6 +33,7 @@ import com.tonbiattack.museautoapprove.web.MuseChromeClient
 import com.tonbiattack.museautoapprove.web.MuseUrlPolicy
 import com.tonbiattack.museautoapprove.web.MuseWebViewClient
 import com.tonbiattack.museautoapprove.web.MuseWebViewFactory
+import com.tonbiattack.museautoapprove.web.ReviewEvidence
 import com.tonbiattack.museautoapprove.web.WebAppBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -510,6 +511,20 @@ class MuseController(private val context: Context) {
         requestScan()
     }
 
+    fun captureReviewEvidence(onResult: (String?) -> Unit) {
+        val view = webView
+        if (view == null || !trustedPage) {
+            onResult(null)
+            return
+        }
+        view.evaluateJavascript(
+            "(function (rt) { return rt && rt.captureDiagnostics ? rt.captureDiagnostics() : null; })" +
+                "(window.__MAA_ANDROID_RUNTIME__)",
+        ) { raw ->
+            onResult(if (trustedPage && webView === view) ReviewEvidence.decode(raw) else null)
+        }
+    }
+
     private fun requestScan() {
         val view = webView ?: return
         val call = scanCall()
@@ -610,8 +625,6 @@ class MuseController(private val context: Context) {
     private fun onDiagnosticsJson(payload: String) {
         val diag = runCatching { json.decodeFromString<RawDiagnostics>(payload) }.getOrNull() ?: return
         diagnostics.value = diagnostics.value.copy(
-            reviewAnchors = diag.reviewAnchors.coerceIn(0, 100_000),
-            reviewRows = diag.reviewRows.coerceIn(0, 1_000),
             expandClicks = diag.expandClicks.coerceIn(0, 100_000),
             lastExpandRejected = diag.expandRejected.takeIf { it in EXPAND_REJECTED_CATEGORIES },
         )
@@ -787,9 +800,6 @@ data class ScanDiagnostics(
     val cards: Int = 0,
     val previews: Int = 0,
     val pending: Int = 0,
-    /** 「需要檢閱」文言のアンカー数と、検閱行として成立した数。 */
-    val reviewAnchors: Int = 0,
-    val reviewRows: Int = 0,
     val expandClicks: Int = 0,
     val lastExpandResult: String? = null,
     val lastExpandRejected: String? = null,
@@ -798,8 +808,6 @@ data class ScanDiagnostics(
 
 @Serializable
 private data class RawDiagnostics(
-    val reviewAnchors: Int = 0,
-    val reviewRows: Int = 0,
     val expandClicks: Int = 0,
     val expandRejected: String = "",
 )

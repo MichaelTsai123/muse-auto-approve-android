@@ -22,7 +22,6 @@
   var ID_ATTR = 'data-maa-approval-id';
   var POLICY_ATTR = 'data-maa-policy';
   var SITE_ATTR = 'data-maa-site';
-  var PENDING_ATTR = 'data-maa-pending';
   var CHAT_ROW_SELECTOR = '[data-testid="hatch-thread-row"][data-slot="context-menu-trigger"]';
 
   var MAX_DEPTH = 6;
@@ -35,9 +34,7 @@
   var SCAN_INTERVAL_MS = 2000;
   // 小窓を右上に隠したまま使う場合、hidden で完全停止すると隠れている間
   // 一切承認できず、2秒だけ出しても間に合わない。自動承認が有効な間は
-  // 低頻度で走査を続け、表示に戻ったら即時＋短い追走査で処理を急ぐ。
-  // Android/HyperOS が隠れた小窓の WebView 自体を凍結する場合は JS では
-  // どうにもならないため、その場合も復帰直後の追走査で拾う。
+  // 低頻度で走査を続け、表示に戻ったら定時を待たずに走査する。
   var HIDDEN_SCAN_INTERVAL_MS = 5000;
 
   var RT = window.__MAA_ANDROID_RUNTIME__ = {
@@ -57,7 +54,9 @@
     switchAttempts: new Map(),
     lastSwitchAt: 0,
     expandClicks: new WeakMap(),
-    diag: { reviewAnchors: 0, reviewRows: 0, expandClicks: 0, expandRejected: '' },
+    diag: { expandClicks: 0, expandRejected: '' },
+    samples: [],
+    scans: 0,
     lastDiag: '',
     observer: null,
     timer: null,
@@ -223,20 +222,6 @@
     return [];
   }
 
-  function markPending() {
-    var ids = pendingApprovals().map(function (a) { return a.approvalId; }).join(' ');
-    setAttr(document.documentElement, PENDING_ATTR, ids);
-  }
-
-  function bridgeTick() {
-    try {
-      markItems();
-      markPending();
-    } catch (e) {
-      console.warn('[MAA] bridge failed', e);
-    }
-  }
-
   /* ---------------------------- card detection ---------------------------- */
 
   function findAllowButtons(scope) {
@@ -321,11 +306,10 @@
     };
   }
 
-  function previewDescriptor(preview, surface, rowText) {
+  function previewDescriptor(preview, surface) {
     var token = tokenFor(preview);
     RT.tokens.set(token, {
-      node: preview, body: preview, buttons: null, preview: true,
-      review: surface === 'review'
+      node: preview, body: preview, buttons: null, preview: true
     });
     // ID・policy はカード本体側に付いていることがあるので、近い祖先も見る。
     var holder = preview.closest('[data-testid="hatch-inline-approval-card"]') || preview;
@@ -334,7 +318,7 @@
     }
     return {
       t: token,
-      text: rowText || textOf(holder) || textOf(preview),
+      text: textOf(holder) || textOf(preview),
       heading: '',
       policy: attr(POLICY_ATTR),
       site: attr(SITE_ATTR),
@@ -345,12 +329,6 @@
       hasOnce: false,
       u: String(location.href || '').slice(0, 500)
     };
-  }
-
-  function isAllowOrDenyLabel(el) {
-    if (!RT.regex) return false;
-    var label = buttonLabel(el);
-    return RT.regex.once.test(label) || RT.regex.always.test(label) || RT.regex.deny.test(label);
   }
 
   // 承認カードの文言として十分に具体的なものだけ。「ウェブサイト」「請求」のような
@@ -378,153 +356,9 @@
     if (matchesAny(el, PRIMARY_SELECTOR)) return false;
     if (el.getAttribute('aria-haspopup') === 'menu') return false;
     if (el.tagName === 'A' && el.getAttribute('href')) return false;
-    if (isAllowOrDenyLabel(el)) return false;
-    if (NON_EXPAND_LABEL.test(buttonLabel(el))) return false;
-    return true;
-  }
-
-  // 「需要檢閱」行は実機で入口が button とは限らない（div/span の可能性）、
-  // 入力欄のボタンが同じ容器に入る、祖先が深い、入口文言にアイコンや空白が
-  // 付く、といった形態差で旧判定（button のみ・容器内ボタン1つ・深さ5・
-  // 160字）が丸ごと漏らしていた。そこで「需要檢閱」という具体的な文言を
-  // アンカーにテキストノードから行を探し、構造の守衛で誤収集を防ぐ:
-  //  - 入力欄（textarea/input/contenteditable）を含む祖先は行ではない
-  //    （チャット本文の言及＋近くの「檢閱」ボタンを拾わないため、そこで打ち切る）
-  //  - 許可/拒否/primary を含む祖先は既に展開済みのカードなので打ち切る
-  //  - 本文要素（p/article/pre 等）を含む祖先はチャット本文として認めない
-  //  - 行の高さと文字数に上限を置き、ページ全体を指す祖先を認めない
-  // 入口は行の中で文言が「檢閱」だけ（アイコン・空白・記号を除く）の要素。
-  // 外部リンク・メニュー・許可/拒否・並び替え等の別操作は入口にしない。
-  var REVIEW_ROW_MAX_TEXT = 280;
-  var REVIEW_ROW_MAX_HEIGHT = 160;
-  var REVIEW_ANCHOR_MAX_VISITS = 30000;
-
-  function reviewActionLabel(el) {
-    // アイコン文字・空白・装飾記号を落として「檢閱」だけかを見る。
-    return buttonLabel(el).replace(/[^\p{L}]/gu, '');
-  }
-
-  function isReviewActionElement(el) {
-    if (!el || !isClickable(el)) return false;
-    if (el.getAttribute('aria-expanded') === 'true') return false;
-    if (matchesAny(el, PRIMARY_SELECTOR)) return false;
-    if (el.getAttribute('aria-haspopup') === 'menu') return false;
-    if (el.tagName === 'A') {
-      var href = el.getAttribute('href') || '';
-      // 同じページ内の入口だけ。外站・別パスへのリンクは展開ではない。
-      if (href && href.charAt(0) !== '#') {
-        try {
-          var url = new URL(href, location.href);
-          if (url.origin !== location.origin || url.pathname !== location.pathname) return false;
-        } catch (e) { return false; }
-      }
-    }
-    if (isAllowOrDenyLabel(el)) return false;
-    if (NON_EXPAND_LABEL.test(buttonLabel(el))) return false;
-    return REVIEW_ACTION_TEXT.test(reviewActionLabel(el));
-  }
-
-  function looksClickable(el) {
-    if (el.tagName === 'BUTTON' || el.tagName === 'A') return true;
-    if (el.getAttribute('role') === 'button' || el.hasAttribute('aria-expanded')) return true;
-    if (el.hasAttribute('tabindex')) return true;
-    try {
-      return window.getComputedStyle(el).cursor === 'pointer';
-    } catch (e) {
-      return false;
-    }
-  }
-
-  // 行の中の「檢閱」入口。クリック可能な外側要素を優先し、無ければ
-  // 文言そのものの要素（クリックは親のハンドラへ伝播する）を返す。
-  function reviewActionIn(row) {
-    var descendants = row.querySelectorAll('*');
-    var fallback = null;
-    for (var i = 0; i < descendants.length && i < 300; i++) {
-      var el = descendants[i];
-      if (!isReviewActionElement(el)) continue;
-      if (looksClickable(el)) return el;
-      if (!fallback || fallback.contains(el)) fallback = el;
-    }
-    return fallback;
-  }
-
-  function reviewRowCandidate(node) {
-    if (!node || node === document.body || node === document.documentElement) return null;
-    if (node.closest('[data-testid="hatch-inline-approval-card"]')) return null;
-    var text = textOf(node);
-    if (!text || text.length > REVIEW_ROW_MAX_TEXT) return null;
-    if (!REVIEW_ROW_TEXT.test(text)) return null;
-    var rect = node.getBoundingClientRect();
-    if (rect.height > REVIEW_ROW_MAX_HEIGHT || rect.width < 80) return null;
-    var action = reviewActionIn(node);
-    if (action) return { row: node, action: action, text: text };
-    // 入口要素が無くても、行自体が切換控件なら行を押して開く。
-    if (looksClickable(node) && isClickable(node) &&
-        !matchesAny(node, PRIMARY_SELECTOR) &&
-        node.getAttribute('aria-haspopup') !== 'menu' &&
-        !isAllowOrDenyLabel(node) && !NON_EXPAND_LABEL.test(buttonLabel(node))) {
-      return { row: node, action: node, text: text };
-    }
-    return null;
-  }
-
-  // アンカーのテキストノードから祖先をたどり、最初に成立する行を返す。
-  // 入力欄や許可/拒否を含む祖先に当たったら、それより上は行ではない。
-  function reviewRowFromAnchor(anchorEl) {
-    var node = anchorEl;
-    for (var i = 0; node && i < 9; i++, node = node.parentElement) {
-      if (node.querySelector &&
-          node.querySelector('textarea, input, [contenteditable="true"]')) return null;
-      if (node.querySelector && node.querySelector(PRIMARY_SELECTOR)) return null;
-      var buttons = node.querySelectorAll ? node.querySelectorAll(BUTTON_SELECTOR) : [];
-      var hasDecision = false;
-      for (var j = 0; j < buttons.length; j++) {
-        if (isAllowOrDenyLabel(buttons[j])) { hasDecision = true; break; }
-      }
-      if (hasDecision) return null;
-      // チャット本文の言及は本文要素の中にある。行のラベルは本文要素ではない。
-      if (node.querySelector &&
-          node.querySelector('p, article, blockquote, pre, code, h1, h2, h3, h4, h5, h6')) {
-        continue;
-      }
-      var found = reviewRowCandidate(node);
-      if (found) return found;
-    }
-    return null;
-  }
-
-  function findReviewRows() {
-    var rows = [];
-    var seenActions = new Set();
-    if (!document.body) return rows;
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    var anchors = 0;
-    for (var visits = 0; visits < REVIEW_ANCHOR_MAX_VISITS; visits++) {
-      var textNode = walker.nextNode();
-      if (!textNode) break;
-      if (!REVIEW_ROW_TEXT.test(textNode.nodeValue || '')) continue;
-      var parent = textNode.parentElement;
-      if (!parent || parent.closest('script, style, textarea')) continue;
-      anchors++;
-      var found = reviewRowFromAnchor(parent);
-      if (!found || seenActions.has(found.action)) continue;
-      seenActions.add(found.action);
-      rows.push(found);
-    }
-    RT.diag.reviewAnchors = anchors;
-    RT.diag.reviewRows = rows.length;
-    return rows;
-  }
-
-  // 展開直前の再検証: 同じ入口が今も検閱行として成立しているか。
-  function isReviewExpandTarget(el) {
-    if (!el || !el.isConnected) return false;
-    var rows = findReviewRows();
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i].action === el) return true;
-    }
-    return false;
+    var label = buttonLabel(el);
+    if (RT.regex && (RT.regex.once.test(label) || RT.regex.always.test(label) || RT.regex.deny.test(label))) return false;
+    return !NON_EXPAND_LABEL.test(label);
   }
 
   // 畳まれた承認行を開くためのクリック先。確認済みの切換控件だけを返し、
@@ -658,23 +492,9 @@
         var row = rows[r];
         if (seen.has(row) || !isExpandToggle(row)) continue;
         if (row.closest('[data-testid="hatch-inline-approval-card"]')) continue;
-        if (!APPROVAL_ROW_TEXT.test(textOf(row)) && !REVIEW_ROW_TEXT.test(textOf(row))) continue;
+        if (!APPROVAL_ROW_TEXT.test(textOf(row))) continue;
         if (overlapsCollected(row)) continue;
         pushCard(previewDescriptor(row, 'collapsed'), row);
-      }
-    }
-
-    // 「一項工作需要檢閱 / 檢閱」行。aria-expanded を持たない形態があるため
-    // 上の切換控件経路では拾えない。行に具体的な検閱文言があり、クリック先が
-    // 構造で確認できる場合だけ preview として開き、中の承認カードは次の
-    // 走査で通常の核准規則に判定させる。開くこと自体は核准ではない。
-    if (RT.regex) {
-      var reviewRows = findReviewRows();
-      for (var v = 0; v < reviewRows.length; v++) {
-        var review = reviewRows[v];
-        if (seen.has(review.action)) continue;
-        if (overlapsCollected(review.row) || overlapsCollected(review.action)) continue;
-        pushCard(previewDescriptor(review.action, 'review', review.text), review.row);
       }
     }
 
@@ -709,35 +529,13 @@
     return nested && typeof nested === 'object' ? idString(nested.id) : '';
   }
 
-  function chatUrlOfApproval(approval) {
-    var raw = approval.url || approval.href || approval.chatUrl ||
-      approval.threadUrl || approval.conversationUrl || approval.path;
-    if (typeof raw !== 'string' || !raw) return '';
-    try {
-      var url = new URL(raw, location.href);
-      // 同站（現在開いている muse.ai）の別パスだけ許可する。
-      if (url.origin !== location.origin) return '';
-      if (url.pathname === location.pathname) return '';
-      return url.href;
-    } catch (e) {
-      return '';
-    }
-  }
-
   // チャット一覧の行から識別子候補を集める（属性・リンク・React props）。
   function chatRowIds(row) {
     var ids = new Set();
-    ['data-chat-id', 'data-thread-id', 'data-conversation-id', 'data-id'].forEach(function (name) {
+    ['data-chat-id', 'data-thread-id', 'data-conversation-id'].forEach(function (name) {
       var value = row.getAttribute(name);
       if (value) ids.add(value);
     });
-    var link = row.querySelector('a[href]');
-    if (link) {
-      try {
-        var parts = new URL(link.href, location.href).pathname.split('/').filter(Boolean);
-        parts.forEach(function (part) { ids.add(decodeURIComponent(part)); });
-      } catch (e) { /* ignore */ }
-    }
     var fiber = fiberOf(row);
     for (var i = 0; fiber && i < 12; i++, fiber = fiber.return) {
       var props = fiber.memoizedProps;
@@ -750,6 +548,18 @@
       if (nested && typeof nested === 'object' && idString(nested.id)) ids.add(idString(nested.id));
     }
     return ids;
+  }
+
+  function chatRowsById() {
+    var byId = new Map();
+    var rows = document.querySelectorAll(CHAT_ROW_SELECTOR);
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      chatRowIds(row).forEach(function (id) {
+        byId.set(id, byId.has(id) ? null : row);
+      });
+    }
+    return byId;
   }
 
   function isTyping() {
@@ -769,10 +579,6 @@
     var config = RT.config || {};
     if (!config.enabled || !config.autoSwitchChat || !config.openBackground || config.dryRun || config.emergencyStopped) return;
     if (cards.length) {
-      // カードが見えている間はそちらを先に処理する。見えた ID の試行は消す。
-      cards.forEach(function (card) {
-        if (card.approvalId) RT.switchAttempts.delete(card.approvalId);
-      });
       // ただし preview を何度開いても展開しないまま残る場合、それが切換を
       // 永久に塞がないよう、展開が行き詰まった preview だけなら切換も試す。
       var blocking = cards.some(function (card) {
@@ -786,20 +592,19 @@
     if (isTyping()) return;
     if (now - RT.lastSwitchAt < SWITCH_MIN_INTERVAL_MS) return;
     var pending = pendingApprovals();
+    var pendingIds = new Set(pending.map(function (approval) { return approval.approvalId; }));
+    RT.switchAttempts.forEach(function (_, id) {
+      if (!pendingIds.has(id)) RT.switchAttempts.delete(id);
+    });
+    var rowsById;
     for (var i = 0; i < pending.length; i++) {
       var approval = pending[i];
       var attempt = RT.switchAttempts.get(approval.approvalId);
       if (attempt && (attempt.count >= SWITCH_MAX_ATTEMPTS || now < attempt.nextAt)) continue;
       var chatId = chatIdOfApproval(approval);
-      var targetRow = null;
-      if (chatId) {
-        var rows = document.querySelectorAll(CHAT_ROW_SELECTOR);
-        for (var r = 0; r < rows.length; r++) {
-          if (chatRowIds(rows[r]).has(chatId)) { targetRow = rows[r]; break; }
-        }
-      }
-      var targetUrl = targetRow ? '' : chatUrlOfApproval(approval);
-      if (!targetRow && !targetUrl) {
+      if (chatId && !rowsById) rowsById = chatRowsById();
+      var targetRow = chatId && rowsById.get(chatId);
+      if (!targetRow || !isClickable(targetRow)) {
         // 対応が取れないものは退避して次の待審へ。乱クリックはしない。
         var missCount = (attempt ? attempt.count : 0) + 1;
         RT.switchAttempts.set(approval.approvalId, {
@@ -814,8 +619,7 @@
         nextAt: now + SWITCH_BACKOFF_MS * count
       });
       RT.lastSwitchAt = now;
-      if (targetRow) targetRow.click();
-      else location.assign(targetUrl);
+      targetRow.click();
       schedule(600);
       return;
     }
@@ -839,25 +643,36 @@
     try { window.MuseApprove.onChats(json); } catch (e) { /* bridge is optional */ }
   }
 
-  function report(force) {
+  function report(force, sample) {
     if (!RT.alive || !window.MuseApprove) return;
     // 自動承認がオフでもカードは必ず集めて送る。押すかどうかは Kotlin 側が決めるので、
     // ここで止めると「オフの間に何が承認待ちだったか」が履歴に残らなくなる。
+    var start = performance.now();
     var cards = collect();
+    sample.collectMs = performance.now() - start;
     cleanupTokens();
+    start = performance.now();
     maybeSwitchToPendingChat(cards);
+    sample.switchMs = performance.now() - start;
     var payload = JSON.stringify(cards);
     var now = Date.now();
     // カードがある間は内容が同じでも毎回送る。限速で後回しにされたカードが
     // 次の走査で再評価されず、15秒のハートビートまで待たされるのを防ぐため。
     // カードが無いときだけ従来どおり送信を抑えて省電力にする。
-    if (!force && !cards.length && payload === RT.lastSignature && now - RT.lastHeartbeat < HEARTBEAT_MS) return;
-    RT.lastSignature = payload;
-    RT.lastHeartbeat = now;
-    try { window.MuseApprove.onCards(payload); } catch (e) { /* bridge is optional */ }
-    reportDiagnostics();
-    reportChats();
-    reportTasks(force);
+    var heartbeat = force || now - RT.lastHeartbeat >= HEARTBEAT_MS;
+    if (heartbeat || cards.length || payload !== RT.lastSignature) {
+      RT.lastSignature = payload;
+      try {
+        window.MuseApprove.onCards(payload);
+        sample.reported = true;
+      } catch (e) { /* bridge is optional */ }
+      reportDiagnostics();
+      if (heartbeat) {
+        RT.lastHeartbeat = now;
+        reportChats();
+      }
+      reportTasks(force);
+    }
   }
 
   // 件数と失敗カテゴリだけを送る。ページ本文・チャット名は含めない。
@@ -960,7 +775,7 @@
         // 切換控件でまだ畳まれていること・承認アクションでないことを構造で
         // 確認する。乾跑・緊急停止ではページを一切クリックしない。
         var config = RT.config || {};
-        if (config.dryRun || config.emergencyStopped) {
+        if (config.dryRun || config.emergencyStopped || config.openBackground === false) {
           RT.diag.expandRejected = 'gated';
           notifyResult(action.c, 'expand-rejected:gated');
           return;
@@ -970,12 +785,7 @@
           notifyResult(action.c, 'expand-rejected:not-preview');
           return;
         }
-        // 検閱行は aria-expanded を持たない形態があるため専用の構造検証を使う。
-        // どちらも実行直前に再確認し、承認アクションは決して押さない。
-        var stillValid = entry.review
-          ? isReviewExpandTarget(entry.node)
-          : isExpandToggle(entry.node);
-        if (!stillValid) {
+        if (!isExpandToggle(entry.node)) {
           RT.diag.expandRejected = 'revalidate';
           notifyResult(action.c, 'expand-rejected:revalidate');
           reportDiagnostics();
@@ -1101,15 +911,127 @@
     try { window.MuseApprove.onTasks(JSON.stringify(events)); } catch (e) { /* bridge is optional */ }
   }
 
+  /* ------------------------ on-demand diagnostics ------------------------ */
+
+  function diagnosticShape(el) {
+    var tag = el.tagName.toLowerCase();
+    var role = el.getAttribute('role');
+    var expanded = el.getAttribute('aria-expanded');
+    return {
+      tag: /^(button|a|div|span|section|p|article|label|input|textarea|svg|main|form|body)$/.test(tag) ? tag : 'other',
+      role: /^(button|link|group|region|status|dialog|alert|textbox)$/.test(role || '') ? role : el.hasAttribute('role') ? 'other' : 'none',
+      expanded: expanded === 'true' || expanded === 'false' ? expanded : 'none',
+      controls: el.hasAttribute('aria-controls') ? (document.getElementById(el.getAttribute('aria-controls')) ? 2 : 1) : 0,
+      ariaLabel: el.hasAttribute('aria-label'),
+      popup: el.hasAttribute('aria-haspopup') && el.getAttribute('aria-haspopup') !== 'false',
+      tabStop: el.tabIndex >= 0,
+      primary: matchesAny(el, PRIMARY_SELECTOR),
+      approvalSurface: el.hasAttribute('data-hatch-background-approval-surface') ||
+        el.hasAttribute('data-hatch-approval-surface') ||
+        el.getAttribute('data-testid') === 'hatch-inline-approval-card',
+      children: Math.min(1000, el.childElementCount),
+      textLength: Math.min(1000, (el.textContent || '').length)
+    };
+  }
+
+  function diagnosticCandidates() {
+    if (!document.body) return { visited: 0, limitReached: false, matches: [] };
+    var matches = [];
+    var seen = new Set();
+    var kinds = { title: 0, action: 0 };
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    var node = walker.lastChild();
+    // From the end of the page, where chat composers usually sit. This inspection is
+    // manual and bounded, and its candidates are never passed to the approval engine.
+    while (node && node.lastChild) node = node.lastChild;
+    if (node) walker.currentNode = node;
+    var visited = 0;
+    for (; node && visited < 30000 && matches.length < 6; node = walker.previousNode(), visited++) {
+      var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+      if (!el || el.nodeType !== Node.ELEMENT_NODE || seen.has(el)) continue;
+      var text = node.nodeType === Node.TEXT_NODE ? node.nodeValue : el.getAttribute('aria-label');
+      text = (text || '').slice(0, 300).trim();
+      // Some renderers split the title across adjacent inline spans.
+      var phrase = text;
+      if (node.nodeType === Node.TEXT_NODE && !REVIEW_ROW_TEXT.test(phrase) &&
+          /需要|檢閱|審閱|审阅|needs|review|レビュー/i.test(phrase) &&
+          el.parentElement && el.parentElement.childElementCount <= 4) {
+        phrase = (el.parentElement.textContent || '').slice(0, 300).replace(/\s+/g, ' ');
+      }
+      var kind = REVIEW_ROW_TEXT.test(phrase) ? 'title' : REVIEW_ACTION_TEXT.test(text) ? 'action' : '';
+      if (!kind || kinds[kind] >= 3 || el.closest('script, style, textarea, [hidden]')) continue;
+      if (!el.getClientRects().length) continue;
+      kinds[kind]++;
+      seen.add(el);
+      var ancestors = [];
+      for (var parent = el; parent && parent !== document.body && ancestors.length < 6; parent = parent.parentElement) {
+        ancestors.push(diagnosticShape(parent));
+      }
+      var near = el.parentElement && el.parentElement.parentElement || el;
+      var nearby = document.createTreeWalker(near, NodeFilter.SHOW_ELEMENT);
+      var controls = [];
+      for (var i = 0, child; i < 80 && controls.length < 5 && (child = nearby.nextNode()); i++) {
+        if (matchesAny(child, BUTTON_SELECTOR + ', a, [aria-expanded], [tabindex]')) {
+          controls.push(diagnosticShape(child));
+        }
+      }
+      var rect = el.getBoundingClientRect();
+      matches.push({
+        kind: kind, y: Math.round(rect.top), height: Math.round(rect.height),
+        ancestors: ancestors, controls: controls
+      });
+    }
+    return { visited: visited, limitReached: !!node, matches: matches };
+  }
+
+  function timing(samples, field) {
+    var values = samples.map(function (sample) { return sample[field]; })
+      .sort(function (a, b) { return a - b; });
+    if (!values.length) return [];
+    function ms(index) { return Math.round(values[index] * 10) / 10; }
+    return [ms(Math.ceil(values.length / 2) - 1),
+      ms(Math.ceil(values.length * 0.95) - 1), ms(values.length - 1)];
+  }
+
+  RT.captureDiagnostics = function () {
+    var now = performance.now();
+    var samples = RT.samples.filter(function (sample) { return now - sample.at <= 30000; });
+    var visible = samples.filter(function (sample) { return !sample.hidden; });
+    var hidden = samples.filter(function (sample) { return sample.hidden; });
+    var pending = [];
+    try { pending = pendingApprovals(); } catch (e) { /* optional cache */ }
+    var named = pending.filter(function (approval) { return !!chatIdOfApproval(approval); });
+    var rows = named.length ? chatRowsById() : null;
+    var candidates = diagnosticCandidates();
+    return {
+      viewportWidth: window.innerWidth,
+      pageHidden: document.visibilityState === 'hidden',
+      windowMs: Math.min(30000, Math.round(now)),
+      scans: samples.length,
+      visibleScans: visible.length,
+      hiddenScans: hidden.length,
+      lastScanAgoMs: RT.scans ? Math.round(now - RT.lastScanAt) : -1,
+      reports: samples.filter(function (sample) { return sample.reported; }).length,
+      expandClicks: RT.diag.expandClicks,
+      expandRejected: RT.diag.expandRejected,
+      scanMs: timing(samples, 'scanMs'),
+      collectMs: timing(samples, 'collectMs'),
+      switchMs: timing(samples, 'switchMs'),
+      queryClient: !!RT.queryClient,
+      pendingApprovals: pending.length,
+      pendingWithChatId: named.length,
+      pendingWithUniqueRow: named.filter(function (approval) { return !!rows.get(chatIdOfApproval(approval)); }).length,
+      visited: candidates.visited,
+      limitReached: candidates.limitReached,
+      matches: candidates.matches
+    };
+  };
+
   /* ------------------------------ lifecycle ------------------------------ */
 
   function schedule(delay) {
     if (!RT.alive) return;
-    if (document.visibilityState === 'hidden') {
-      // 隠れている間は DOM 変更に即応せず、低頻度の定期走査に任せる。
-      if (!(RT.config && RT.config.enabled)) return;
-      delay = Math.max(delay, HIDDEN_SCAN_INTERVAL_MS);
-    }
+    if (document.visibilityState === 'hidden') return;
     clearTimeout(RT.pendingTimer);
     var wait = Math.max(delay, RT.lastScanAt + MIN_SCAN_INTERVAL_MS - performance.now());
     RT.pendingTimer = setTimeout(function () { RT.scan(); }, wait);
@@ -1122,6 +1044,7 @@
     } catch (e) {
       return;
     }
+    var wasEnabled = RT.config && RT.config.enabled;
     RT.config = config;
     var patterns = config.patterns || {};
     RT.regex = {
@@ -1131,7 +1054,19 @@
       context: new RegExp(patterns.context, 'i')
     };
     if (!config.enabled) RT.lastSignature = '';
-    schedule(0);
+    if (document.visibilityState !== 'hidden') {
+      schedule(0);
+    } else if (!config.enabled || !wasEnabled) {
+      scheduleHiddenScan();
+    }
+  }
+
+  function scheduleHiddenScan() {
+    clearTimeout(RT.pendingTimer);
+    clearTimeout(RT.timer);
+    if (RT.config && RT.config.enabled) {
+      RT.timer = setTimeout(function () { RT.scan(); }, HIDDEN_SCAN_INTERVAL_MS);
+    }
   }
 
   RT.configure = configure;
@@ -1146,8 +1081,14 @@
     RT.lastScanAt = performance.now();
     RT.timer = setTimeout(function () { RT.scan(); },
       hidden ? HIDDEN_SCAN_INTERVAL_MS : SCAN_INTERVAL_MS);
-    bridgeTick();
-    report(!!force);
+    var sample = { at: RT.lastScanAt, hidden: hidden, collectMs: 0, switchMs: 0, reported: false };
+    try {
+      try { markItems(); } catch (e) { /* Fiber data is optional */ }
+      report(!!force, sample);
+    } finally {
+      sample.scanMs = performance.now() - sample.at;
+      RT.samples[RT.scans++ % 64] = sample;
+    }
   };
 
   /*
@@ -1200,18 +1141,9 @@
     console.warn('[MAA] observer failed', e);
   }
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') {
-      // 隠れたら低頻度走査へ切り替える（有効時のみ）。
-      RT.scan();
-      return;
-    }
-    // 小窓を数秒だけ出す使い方に合わせ、復帰直後は定時を待たず即走査し、
-    // 展開・切換の描画を拾う追走査を短い間隔で2回入れる。
-    RT.scan(true);
-    setTimeout(function () { RT.scan(true); }, 500);
-    setTimeout(function () { RT.scan(true); }, 1100);
+    if (document.visibilityState === 'hidden') scheduleHiddenScan();
+    else RT.scan(true);
   });
 
   installViewportFix();
-  RT.scan(true);
 })();

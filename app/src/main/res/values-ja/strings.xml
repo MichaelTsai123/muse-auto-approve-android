@@ -214,11 +214,14 @@
     <string name="settings_diagnostics_pending">承認待ち</string>
     <string name="settings_diagnostics_reports">受信回数</string>
     <string name="settings_diagnostics_previews">検出したプレビュー</string>
-    <string name="settings_diagnostics_review_rows">レビュー行 / 文言</string>
     <string name="settings_diagnostics_expand_clicks">展開クリック回数</string>
     <string name="settings_diagnostics_last_expand">直近の展開結果</string>
     <string name="settings_diagnostics_error">最終エラー</string>
     <string name="settings_diagnostics_rescan">再スキャン</string>
+    <string name="settings_diagnostics_capture">WebView の診断を取得</string>
+    <string name="settings_diagnostics_capturing">構造と直近の走査時間を取得中…</string>
+    <string name="settings_diagnostics_capture_unavailable">診断を取得できませんでした。Muse 画面に戻り、再度お試しください。</string>
+    <string name="settings_diagnostics_copy">レポートをコピー</string>
 
     <!-- クイック設定タイル -->
     <string name="tile_label">自動承認</string>

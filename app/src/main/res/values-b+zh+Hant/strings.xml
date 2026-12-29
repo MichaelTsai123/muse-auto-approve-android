@@ -214,11 +214,14 @@
     <string name="settings_diagnostics_pending">等待核准</string>
     <string name="settings_diagnostics_reports">收到的報告</string>
     <string name="settings_diagnostics_previews">看到的收起預覽</string>
-    <string name="settings_diagnostics_review_rows">檢閱列／檢閱文言</string>
     <string name="settings_diagnostics_expand_clicks">展開點擊次數</string>
     <string name="settings_diagnostics_last_expand">上次展開結果</string>
     <string name="settings_diagnostics_error">上次錯誤</string>
     <string name="settings_diagnostics_rescan">重新掃描</string>
+    <string name="settings_diagnostics_capture">擷取 WebView 診斷</string>
+    <string name="settings_diagnostics_capturing">正在擷取結構及近期掃描耗時…</string>
+    <string name="settings_diagnostics_capture_unavailable">目前無法取得 WebView 診斷。請回到 Muse 頁面再試一次。</string>
+    <string name="settings_diagnostics_copy">複製報告</string>
 
     <!-- Quick settings tile -->
     <string name="tile_label">自動核准</string>
