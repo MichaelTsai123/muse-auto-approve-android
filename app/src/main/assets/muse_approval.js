@@ -29,6 +29,7 @@
   var MENU_WAIT_MS = 900;
   var SETTLE_MS = 1000;
   var SCAN_DEBOUNCE_MS = 250;
+  var MIN_SCAN_INTERVAL_MS = 500;
   var HEARTBEAT_MS = 15000;
   var SCAN_INTERVAL_MS = 2000;
 
@@ -45,7 +46,7 @@
     lastChats: '',
     queryClient: null,
     queryClientRetryAt: 0,
-    lastScanAt: 0,
+    lastScanAt: -MIN_SCAN_INTERVAL_MS,
     observer: null,
     timer: null,
     pendingTimer: null
@@ -64,12 +65,14 @@
     return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
   }
 
-  // レイアウト計算を伴う innerText / getClientRects の前に、textContent だけで
-  // 候補を絞るための安い事前判定。最終判定は従来どおり buttonLabel + isClickable。
-  function cheapLabel(el) {
+  // 子要素の途中に非表示の文字があると textContent と表示文字が異なる。
+  // 単純なボタンとアイコンだけを事前に絞り、候補は必ず表示文字で再確認する。
+  function mayBeDenyButton(el) {
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
     var text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-    if (text) return text;
-    return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    if (text && el.firstElementChild &&
+        (el.firstChild !== el.lastChild || el.firstElementChild.firstElementChild)) return true;
+    return RT.regex.deny.test(text || String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim());
   }
 
   function isClickable(el) {
@@ -147,16 +150,27 @@
     if (RT.queryClient) return RT.queryClient;
     var now = Date.now();
     if (now < RT.queryClientRetryAt) return null;
-    RT.queryClientRetryAt = now + 30000;
+    RT.queryClientRetryAt = now + 5000;
     var start = fiberOf(document.querySelector('[data-testid]') || document.body);
+    // 先頭の testid が React 管理外でも、body 全体の NodeList は作らない。
+    if (!start && document.body) {
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+      for (var i = 0; !start && i < 400; i++) {
+        var el = walker.nextNode();
+        if (!el) break;
+        start = fiberOf(el);
+      }
+    }
     if (!start) return null;
+    RT.queryClientRetryAt = now + 30000;
     var root = start;
     while (root.return) root = root.return;
     var stack = [root];
     for (var n = 0; stack.length && n < 50000; n++) {
       var fiber = stack.pop();
       var props = fiber.memoizedProps;
-      var value = props && (props.value || props.client);
+      var value = props && props.value;
+      if (!value || typeof value.getQueryCache !== 'function') value = props && props.client;
       if (value && typeof value.getQueryCache === 'function') {
         RT.queryClient = value;
         return value;
@@ -203,13 +217,10 @@
     var nodes = scope.querySelectorAll(BUTTON_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       var b = nodes[i];
-      var cheap = cheapLabel(b);
-      var primary = matchesAny(b, PRIMARY_SELECTOR);
-      if (!primary && !(RT.loose && (RT.loose.always.test(cheap) || RT.loose.once.test(cheap)))) continue;
       if (!isClickable(b)) continue;
       var text = buttonLabel(b);
       if (!always && RT.regex.always.test(text)) always = b;
-      else if (!once && (RT.regex.once.test(text) || primary)) once = b;
+      else if (!once && (RT.regex.once.test(text) || matchesAny(b, PRIMARY_SELECTOR))) once = b;
     }
     if (!always && !once) return null;
     return { always: always, once: once, menu: scope.querySelector(MENU_SELECTOR) };
@@ -219,7 +230,6 @@
     if (!RT.regex) return false;
     var nodes = scope.querySelectorAll(BUTTON_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
-      if (!(RT.loose && RT.loose.deny.test(cheapLabel(nodes[i])))) continue;
       if (RT.regex.deny.test(buttonLabel(nodes[i])) && isClickable(nodes[i])) return true;
     }
     return false;
@@ -327,11 +337,11 @@
     }
 
     // マーキングが無い古い/別レイアウト用のフォールバック: 拒否ボタンから上にたどる
-    var allButtons = document.querySelectorAll(BUTTON_SELECTOR);
+    var allButtons = RT.regex ? document.querySelectorAll(BUTTON_SELECTOR) : [];
     for (var n = 0; n < allButtons.length; n++) {
       var deny = allButtons[n];
+      if (!mayBeDenyButton(deny)) continue;
       if (deny.closest(CARD_SELECTOR) || seen.has(deny)) continue;
-      if (!RT.regex || !(RT.loose && RT.loose.deny.test(cheapLabel(deny)))) continue;
       if (!RT.regex.deny.test(buttonLabel(deny)) || !isClickable(deny)) continue;
       var node = deny.parentElement;
       for (var depth = 0; node && depth < MAX_DEPTH; depth++, node = node.parentElement) {
@@ -595,12 +605,10 @@
   /* ------------------------------ lifecycle ------------------------------ */
 
   function schedule(delay) {
-    if (!RT.alive) return;
-    if (RT.pendingTimer) clearTimeout(RT.pendingTimer);
-    RT.pendingTimer = setTimeout(function () {
-      RT.pendingTimer = null;
-      report(false);
-    }, typeof delay === 'number' ? delay : SCAN_DEBOUNCE_MS);
+    if (!RT.alive || document.visibilityState === 'hidden') return;
+    clearTimeout(RT.pendingTimer);
+    var wait = Math.max(delay, RT.lastScanAt + MIN_SCAN_INTERVAL_MS - performance.now());
+    RT.pendingTimer = setTimeout(function () { RT.scan(); }, wait);
   }
 
   function configure(json) {
@@ -618,16 +626,6 @@
       deny: new RegExp(patterns.deny, 'i'),
       context: new RegExp(patterns.context, 'i')
     };
-    // 事前判定用のアンカー無し版。textContent には隠し文字が混ざることがあるため、
-    // 厳密な判定（innerText）で通る候補を事前判定で落とさないように緩く見る。
-    function loose(pattern) {
-      return new RegExp(String(pattern || '').replace(/\^/g, '').replace(/\$/g, ''), 'i');
-    }
-    RT.loose = {
-      always: loose(patterns.always),
-      once: loose(patterns.once),
-      deny: loose(patterns.deny)
-    };
     if (!config.enabled) RT.lastSignature = '';
     schedule(0);
   }
@@ -635,12 +633,12 @@
   RT.configure = configure;
   RT.applyCommands = applyCommands;
   RT.scan = function (force) {
-    if (!RT.alive) return;
-    if (document.visibilityState === 'hidden') return;
-    var now = Date.now();
-    // 定時走査と DOM 変動の走査が重なったら片方を省く（強制時は除く）
-    if (!force && now - RT.lastScanAt < 1200) return;
-    RT.lastScanAt = now;
+    // 定期走査と DOM 変更後の走査をまとめる。変更が続いても 2 秒ごとに走査する。
+    clearTimeout(RT.pendingTimer);
+    clearTimeout(RT.timer);
+    if (!RT.alive || document.visibilityState === 'hidden') return;
+    RT.lastScanAt = performance.now();
+    RT.timer = setTimeout(function () { RT.scan(); }, SCAN_INTERVAL_MS);
     bridgeTick();
     report(!!force);
   };
@@ -694,12 +692,8 @@
   } catch (e) {
     console.warn('[MAA] observer failed', e);
   }
-  RT.timer = setInterval(function () { RT.scan(); }, SCAN_INTERVAL_MS);
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') RT.scan(true);
-  });
+  document.addEventListener('visibilitychange', function () { RT.scan(true); });
 
-  bridgeTick();
   installViewportFix();
-  report(true);
+  RT.scan(true);
 })();
