@@ -91,6 +91,47 @@ class ApprovalEngineTest {
     }
 
     @Test
+    fun preview_expands_even_when_policy_would_be_manual_or_unknown() {
+        val engine = ApprovalEngine()
+        // 既定設定（未信頼のアクションは手動）でも、展開して中身を読むことはする。
+        val manual = engine.evaluate(
+            listOf(card("允許阿芙在你的 GitHub 帳號執行這項操作", token = 7, preview = true)),
+            AppSettings(enabled = true),
+            now = 100_000L,
+        )
+        assertEquals(7, manual.expandToken)
+        assertTrue(manual.clicks.isEmpty())
+
+        // 本文が空で解析できない preview でも、明確な承認 surface 由来なら展開する。
+        val unknown = engine.evaluate(
+            listOf(card("", token = 8, preview = true)),
+            AppSettings(enabled = true),
+            now = 101_000L,
+        )
+        assertEquals(8, unknown.expandToken)
+        assertTrue(unknown.clicks.isEmpty())
+    }
+
+    @Test
+    fun preview_is_not_expanded_when_disabled_or_emergency_stopped() {
+        val engine = ApprovalEngine()
+        val disabled = engine.evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(enabled = false),
+            now = 100_000L,
+        )
+        assertNull(disabled.expandToken)
+        assertEquals(1, disabled.pending.size)
+
+        val emergency = engine.evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(emergencyStopped = true),
+            now = 101_000L,
+        )
+        assertNull(emergency.expandToken)
+    }
+
+    @Test
     fun dry_run_records_the_plan_without_clicking_or_marking_it_handled() {
         val engine = ApprovalEngine()
         val dry = all.copy(dryRun = true)

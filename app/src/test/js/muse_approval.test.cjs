@@ -177,3 +177,54 @@ test('pending cards are re-reported every scan and settle-blocked clicks report 
   assert.equal(empty.reports, empty.afterRemoval);
   assert.deepEqual(empty.cards, []);
 });
+
+test('background and collapsed approval rows are collected as previews and expand to inline cards', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main>
+      <section id="bg" data-testid="hatch-inline-approval-card"
+               data-hatch-background-approval-surface="true">
+        <button id="bg-row" aria-expanded="false">需要批准：允許執行這項操作</button>
+      </section>
+      <button id="collapsed" aria-expanded="false">需要核准：存取網站</button>
+      <button id="unrelated" aria-expanded="false">一般設定項目</button>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    document.getElementById('bg-row').addEventListener('click', () => {
+      document.getElementById('bg').outerHTML =
+        '<section data-testid="hatch-inline-approval-card">Website request' +
+        '<button>Deny</button><button id="once">Allow once</button></section>';
+    });
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const previews = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.configure({ enabled: false, patterns: {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request|核准|批准'
+    } });
+    rt.scan(true);
+    return cards.map(c => ({ surface: c.surface, preview: c.preview, t: c.t }));
+  });
+  // Both collapsed approval rows are previews; the unrelated row is ignored.
+  assert.deepEqual(previews.map(p => p.surface), ['background', 'collapsed']);
+  assert.ok(previews.every(p => p.preview));
+
+  const afterExpand = await page.evaluate(token => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    rt.applyCommands([{ t: token, a: 'expand' }]);
+    rt.scan(true);
+    const inline = cards.find(c => !c.preview);
+    if (inline) rt.applyCommands([{ t: inline.t, p: false }]);
+    return { clicks, inline: !!inline, hasOnce: inline && inline.hasOnce };
+  }, previews[0].t);
+  assert.equal(afterExpand.inline, true);
+  assert.equal(afterExpand.hasOnce, true);
+  assert.deepEqual(afterExpand.clicks, ['bg-row', 'once']);
+});

@@ -99,12 +99,30 @@ class ApprovalEngine(
 
             for (card in cards) {
                 val parsed = CardParser.parse(card.text, card.heading, card.policy, card.site)
-                if (parsed.kind == ApprovalKind.UNKNOWN && parsed.title.isEmpty() && parsed.policy.isEmpty()) continue
                 val key = parsed.key
                 seen.add(key)
                 if (recentlyHandled(card, key, now)) continue
 
                 val once = allowOnceKeys.contains(key)
+                if (card.preview) {
+                    // 畳まれた承認行は、開いて中身を読むまで政策判定の材料が揃わない
+                    // （チャット名・policy は展開後の本体にしか無いことがある）。
+                    // 展開は承認ではないので、判定が Manual でも・解析が UNKNOWN でも、
+                    // 明確な承認 surface から来た preview は開く。開いた結果は次の走査で
+                    // 本体として現れ、そこで通常の核准規則にかかる。
+                    // 展開同士は承認クリックとは別の最小間隔で抑える。
+                    val expandable = settings.openBackground && !settings.emergencyStopped &&
+                        (settings.enabled || once)
+                    if (expandable) {
+                        if (expandToken == null && now - lastExpandAt >= MIN_CLICK_INTERVAL_MS) {
+                            expandToken = card.token
+                            lastExpandAt = now
+                        }
+                        continue
+                    }
+                    // 展開しない設定では従来どおり待機一覧に残す（下の判定へ進む）。
+                }
+                if (parsed.kind == ApprovalKind.UNKNOWN && parsed.title.isEmpty() && parsed.policy.isEmpty()) continue
                 val decision = when {
                     settings.emergencyStopped -> PolicyDecision.Manual(PolicyReason.EMERGENCY)
                     !settings.enabled && !once -> PolicyDecision.Manual(PolicyReason.DISABLED)
@@ -112,19 +130,8 @@ class ApprovalEngine(
                 }
                 when (decision) {
                     is PolicyDecision.Auto -> {
-                        if (card.preview) {
-                            // 畳まれた承認は開くだけ。開いた結果は次の走査で本体として現れる。
-                            // 展開は承認ではないので、承認クリックの間隔・予算とは別に
-                            // 同じ最小間隔で数える。展開同士の連打は従来どおり抑えるが、
-                            // 展開が承認を、承認が展開を待たせることはなくなる。
-                            if (settings.openBackground && expandToken == null &&
-                                now - lastExpandAt >= MIN_CLICK_INTERVAL_MS
-                            ) {
-                                expandToken = card.token
-                                lastExpandAt = now
-                            }
-                            continue
-                        }
+                        // preview は展開専用。展開しない設定でも許可ボタン代わりには押さない。
+                        if (card.preview) continue
                         val countKey = card.approvalId.ifEmpty { key }
                         val attempts = clickCounts[countKey] ?: 0
                         if (settings.dryRun) {

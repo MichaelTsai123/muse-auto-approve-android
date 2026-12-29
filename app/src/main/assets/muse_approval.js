@@ -13,6 +13,7 @@
   if (window.__MAA_ANDROID_RUNTIME__ && window.__MAA_ANDROID_RUNTIME__.alive) return;
 
   var CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"]:not([data-hatch-background-approval-surface="true"])';
+  var BACKGROUND_CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"][data-hatch-background-approval-surface="true"]';
   var PANEL_CARD_SELECTOR = '[data-testid="hatch-inline-approval-card"][data-hatch-approval-surface="panel"]';
   var SUB_APPROVAL_SELECTOR = '[role="button"][aria-expanded]';
   var PRIMARY_SELECTOR = '[data-hatch-approval-primary-action="true"]';
@@ -132,7 +133,8 @@
   }
 
   function markItems() {
-    var nodes = document.querySelectorAll(CARD_SELECTOR + ', ' + SUB_APPROVAL_SELECTOR);
+    var nodes = document.querySelectorAll(
+      CARD_SELECTOR + ', ' + BACKGROUND_CARD_SELECTOR + ', ' + SUB_APPROVAL_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
       if (!matchesAny(el, CARD_SELECTOR) && !el.closest('section, [data-testid="hatch-inline-approval-card"]')) continue;
@@ -292,22 +294,48 @@
     };
   }
 
-  function previewDescriptor(preview) {
+  function previewDescriptor(preview, surface) {
     var token = tokenFor(preview);
     RT.tokens.set(token, { node: preview, body: preview, buttons: null, preview: true });
+    // ID・policy はカード本体側に付いていることがあるので、近い祖先も見る。
+    var holder = preview.closest('[data-testid="hatch-inline-approval-card"]') || preview;
+    function attr(name) {
+      return preview.getAttribute(name) || holder.getAttribute(name) || '';
+    }
     return {
       t: token,
-      text: textOf(preview),
+      text: textOf(holder) || textOf(preview),
       heading: '',
-      policy: preview.getAttribute(POLICY_ATTR) || '',
-      site: preview.getAttribute(SITE_ATTR) || '',
-      approvalId: preview.getAttribute(ID_ATTR) || '',
-      surface: 'panel',
+      policy: attr(POLICY_ATTR),
+      site: attr(SITE_ATTR),
+      approvalId: attr(ID_ATTR),
+      surface: surface || 'panel',
       preview: true,
       hasAlways: false,
       hasOnce: false,
       u: String(location.href || '').slice(0, 500)
     };
+  }
+
+  // 畳まれた承認行を開くためのクリック先。許可・拒否ボタン自体は決して選ばない
+  // （中身を読まずに盲目的に押すことになるため）。
+  function expandTarget(card) {
+    var toggles = card.querySelectorAll('button[aria-expanded="false"], [role="button"][aria-expanded="false"]');
+    for (var i = 0; i < toggles.length; i++) {
+      if (isClickable(toggles[i]) && !isAllowOrDenyLabel(toggles[i])) return toggles[i];
+    }
+    if (card.getAttribute('aria-expanded') === 'false' && isClickable(card)) return card;
+    var buttons = card.querySelectorAll(BUTTON_SELECTOR);
+    for (var j = 0; j < buttons.length; j++) {
+      if (isClickable(buttons[j]) && !isAllowOrDenyLabel(buttons[j])) return buttons[j];
+    }
+    return isClickable(card) ? card : null;
+  }
+
+  function isAllowOrDenyLabel(el) {
+    if (!RT.regex) return false;
+    var label = buttonLabel(el);
+    return RT.regex.once.test(label) || RT.regex.always.test(label) || RT.regex.deny.test(label);
   }
 
   function collect() {
@@ -365,6 +393,43 @@
       for (var p = 0; p < previews.length; p++) {
         if (previews[p].closest(CARD_SELECTOR) || !isClickable(previews[p])) continue;
         out.push(previewDescriptor(previews[p]));
+        seen.add(previews[p]);
+      }
+    }
+
+    // ほかのチャットの承認は background surface として畳まれた行で出ることがある
+    // （狭い画面では右上パネルの代わりに入力欄の上に出る形態を含む）。
+    // そのままでは許可ボタンが見えないので、プレビューとして開いてから判定する。
+    // すでに inline カードとして集めた承認は二重に開かない。
+    var collectedIds = new Set();
+    out.forEach(function (card) { if (card.approvalId) collectedIds.add(card.approvalId); });
+    var backgroundCards = document.querySelectorAll(BACKGROUND_CARD_SELECTOR);
+    for (var b = 0; b < backgroundCards.length; b++) {
+      var bgCard = backgroundCards[b];
+      var bgId = bgCard.getAttribute(ID_ATTR) || '';
+      if (bgId && collectedIds.has(bgId)) continue;
+      var target = expandTarget(bgCard);
+      if (!target || seen.has(target)) continue;
+      out.push(previewDescriptor(target, 'background'));
+      seen.add(target);
+      if (bgId) collectedIds.add(bgId);
+    }
+
+    // surface の印が無い畳まれた承認行へのフォールバック。承認らしい文言を持つ
+    // aria-expanded=false の行だけを対象にし、無関係な開閉行は開かない。
+    if (RT.regex) {
+      var rows = document.querySelectorAll(
+        'button[aria-expanded="false"], [role="button"][aria-expanded="false"]');
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        if (seen.has(row) || !isClickable(row) || isAllowOrDenyLabel(row)) continue;
+        if (row.closest('[data-testid="hatch-inline-approval-card"]')) continue;
+        var rowText = textOf(row);
+        var approvalish = /(需要批准|需要核准|待核准|待批准|approval required|needs approval|承認待ち|承認が必要)/i
+          .test(rowText) || RT.regex.context.test(rowText);
+        if (!approvalish) continue;
+        out.push(previewDescriptor(row, 'collapsed'));
+        seen.add(row);
       }
     }
 
@@ -502,7 +567,8 @@
         return;
       }
       if (action.a === 'expand') {
-        if (isClickable(entry.node)) entry.node.click();
+        // 展開は中身を読むための操作。許可・拒否ボタン自体は決して押さない。
+        if (isClickable(entry.node) && !isAllowOrDenyLabel(entry.node)) entry.node.click();
         return;
       }
       // 直前のクリック直後で触れない場合は、黙って捨てず失敗として報告する。

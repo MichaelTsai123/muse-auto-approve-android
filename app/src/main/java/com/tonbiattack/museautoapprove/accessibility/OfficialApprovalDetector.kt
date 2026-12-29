@@ -37,16 +37,31 @@ object OfficialApprovalDetector {
 
     const val OFFICIAL_PACKAGE = "com.facebook.aura"
 
-    private val ALLOW_ONCE = listOf("一度だけ許可", "allow once", "allow once only")
-    private val ALLOW_ALWAYS = listOf("常に許可", "allow always", "always allow")
+    private val ALLOW_ONCE = listOf(
+        "一度だけ許可", "allow once", "allow once only",
+        "只允許一次", "允許一次", "允許本次", "允許此次",
+        "只允许一次", "允许一次", "允许本次", "允许此次",
+    )
+    private val ALLOW_ALWAYS = listOf(
+        "常に許可", "allow always", "always allow",
+        "一律允許", "永久允許", "總是允許", "始終允許", "永遠允許",
+        "一律允许", "永久允许", "总是允许", "始终允许",
+    )
     private val ALLOW = listOf("許可する", "承認する")
-    private val ALLOW_EXACT = setOf("許可", "承認", "allow", "approve")
-    private val DENY = listOf("許可しない", "承認しない", "don't allow", "do not allow", "deny", "reject", "拒否")
-    private val APPROVAL_CONTEXT = listOf("承認", "approval", "permission", "許可")
+    private val ALLOW_EXACT = setOf("許可", "承認", "allow", "approve", "允許", "允许", "核准", "批准")
+    private val DENY = listOf(
+        "許可しない", "承認しない", "don't allow", "do not allow", "deny", "reject", "拒否",
+        "拒絕", "拒绝", "不允許", "不允许", "封鎖", "阻擋",
+    )
+    private val APPROVAL_CONTEXT = listOf(
+        "承認", "approval", "permission", "許可",
+        "核准", "批准", "需要批准", "需要核准", "權限", "請求", "允許",
+    )
     private val AUTH_CONTEXT = listOf(
         "ログイン", "sign in", "sign-in", "log in", "login",
         "パスワード", "password", "メールアドレス",
         "認証コード", "verification code",
+        "登入", "密碼", "驗證碼", "電子郵件",
     )
 
     fun detect(packageName: String, nodes: List<OfficialNode>): OfficialDetection {
