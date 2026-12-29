@@ -509,3 +509,65 @@ test('hidden small window keeps low-frequency scans and bursts on return', async
   const afterBurst = await page.evaluate(() => reports);
   assert.ok(afterBurst >= 3, `expected burst scans within 2s, got ${afterBurst}`);
 });
+
+test('needs-review row above the composer expands to the approval card', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+  await page.setContent(`
+    <main>
+      <p>這段聊天內容提到需要檢閱這個詞，但不是檢閱列。</p>
+      <button id="plain-review">檢閱</button>
+      <button id="sort" aria-expanded="false">排序</button>
+      <div id="review-row"><span>一項工作需要檢閱</span><button id="review-action">檢閱</button></div>
+      <textarea placeholder="傳送訊息"></textarea>
+    </main>`);
+  await page.evaluate(() => {
+    window.clicks = [];
+    window.MuseApprove = { onCards: json => { window.cards = JSON.parse(json); } };
+    document.addEventListener('click', e => clicks.push(e.target.id));
+    document.getElementById('review-action').addEventListener('click', () => {
+      document.getElementById('review-row').outerHTML =
+        '<section data-testid="hatch-inline-approval-card">Website request' +
+        '<button>Deny</button><button id="once">Allow once</button></section>';
+    });
+  });
+  await page.addScriptTag({ path: 'app/src/main/assets/muse_approval.js' });
+  const result = await page.evaluate(() => {
+    const rt = window.__MAA_ANDROID_RUNTIME__;
+    const patterns = {
+      once: '^allow once$', always: '^always allow$', deny: '^deny', context: 'request'
+    };
+    rt.configure({ enabled: true, dryRun: true, patterns });
+    rt.scan(true);
+    const previews = cards.filter(c => c.preview);
+    // Dry run must not expand the review row either.
+    previews.forEach(c => rt.applyCommands([{ t: c.t, a: 'expand' }]));
+    const afterDryRun = clicks.slice();
+    rt.configure({ enabled: true, emergencyStopped: true, patterns });
+    rt.scan(true);
+    cards.filter(c => c.preview).forEach(c => rt.applyCommands([{ t: c.t, a: 'expand' }]));
+    const afterEmergency = clicks.slice();
+    rt.configure({ enabled: true, patterns });
+    rt.scan(true);
+    const preview = cards.find(c => c.preview);
+    rt.applyCommands([{ t: preview.t, a: 'expand' }]);
+    rt.scan(true);
+    const inline = cards.find(c => !c.preview);
+    if (inline) rt.applyCommands([{ t: inline.t, p: false }]);
+    return {
+      surfaces: previews.map(c => c.surface),
+      afterDryRun, afterEmergency,
+      inline: !!inline, clicks
+    };
+  });
+  // Only the genuine needs-review row is a preview: the bare 檢閱 button,
+  // the chat text mentioning 需要檢閱, and the sort row are all ignored.
+  assert.deepEqual(result.surfaces, ['review']);
+  assert.deepEqual(result.afterDryRun, []);
+  assert.deepEqual(result.afterEmergency, []);
+  assert.equal(result.inline, true);
+  assert.deepEqual(result.clicks, ['review-action', 'once']);
+});

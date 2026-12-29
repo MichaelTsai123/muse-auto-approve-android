@@ -320,7 +320,10 @@
 
   function previewDescriptor(preview, surface) {
     var token = tokenFor(preview);
-    RT.tokens.set(token, { node: preview, body: preview, buttons: null, preview: true });
+    RT.tokens.set(token, {
+      node: preview, body: preview, buttons: null, preview: true,
+      review: surface === 'review'
+    });
     // ID・policy はカード本体側に付いていることがあるので、近い祖先も見る。
     var holder = preview.closest('[data-testid="hatch-inline-approval-card"]') || preview;
     function attr(name) {
@@ -351,6 +354,12 @@
   // 広い語は一般の設定行にも出るので、畳まれた行の判定には使わない。
   var APPROVAL_ROW_TEXT = /(需要批准|需要核准|待核准|待批准|approval required|needs approval|承認待ち|承認が必要)/i;
 
+  // 入力欄の上に出る「一項工作需要檢閱 / 檢閱」行。開くと承認カードが出る
+  // 形態が実機で確認された。ただし「檢閱」単体のボタンは一般の閲覧操作にも
+  // 出るので、行全体に「需要檢閱」級の具体的な文言がある場合だけ対象にする。
+  var REVIEW_ROW_TEXT = /(需要檢閱|需要審閱|需要审阅|needs review|review required|レビューが必要)/i;
+  var REVIEW_ACTION_TEXT = /^(檢閱|審閱|审阅|review|レビュー)$/i;
+
   // 展開ではなく別の操作をするボタン（並び替え・リンクコピー・設定など）。
   // aria-expanded を持っていても展開対象にはしない。
   var NON_EXPAND_LABEL = /^(排序|sort|複製|复制|copy|分享|share|設定|设置|settings|更多|more|關閉|关闭|close|編輯|编辑|edit|刪除|删除|delete|下載|下载|download|開啟連結|打开链接|open link)/i;
@@ -371,6 +380,42 @@
     return true;
   }
 
+  // 「需要檢閱」行の入れ物。クリック先から数段上までで、具体的な検閱文言を
+  // 含む短い行だけを認める。チャット本文のように長い祖先は行ではない。
+  function reviewRowOf(el) {
+    var node = el;
+    for (var i = 0; node && i < 5; i++, node = node.parentElement) {
+      var text = textOf(node);
+      if (text.length > 160) return null;
+      if (!REVIEW_ROW_TEXT.test(text)) continue;
+      // 行の入れ物は入口ボタン1つだけを含む。ほかのボタンまで含む祖先は
+      // ページ全体を指しているので、無関係な「檢閱」ボタンを拾わない。
+      if (node !== el && node.querySelectorAll(BUTTON_SELECTOR).length !== 1) return null;
+      return node;
+    }
+    return null;
+  }
+
+  // 検閱行の展開先として認めるのは、行の中の「檢閱」入口か、行自体が
+  // クリック可能な切換控件の場合だけ。aria-expanded が無い形態もあるため
+  // isExpandToggle とは別に判定するが、承認アクション・メニュー・リンク・
+  // 別操作ボタンへの誤クリック防止は同じ水準で守る。
+  function isReviewExpandTarget(el) {
+    if (!el || !isClickable(el)) return false;
+    if (el.getAttribute('aria-expanded') === 'true') return false;
+    if (matchesAny(el, PRIMARY_SELECTOR)) return false;
+    if (el.getAttribute('aria-haspopup') === 'menu') return false;
+    if (el.tagName === 'A' && el.getAttribute('href')) return false;
+    if (isAllowOrDenyLabel(el)) return false;
+    if (NON_EXPAND_LABEL.test(buttonLabel(el))) return false;
+    var row = reviewRowOf(el);
+    if (!row) return false;
+    // 入口ボタン自体（文言が「檢閱」）か、行全体がボタン/切換控件の場合だけ。
+    if (REVIEW_ACTION_TEXT.test(buttonLabel(el))) return true;
+    return el === row && (el.tagName === 'BUTTON' ||
+      el.getAttribute('role') === 'button' || el.hasAttribute('aria-expanded'));
+  }
+
   // 畳まれた承認行を開くためのクリック先。確認済みの切換控件だけを返し、
   // 無ければ null（展開しない）。許可・拒否ボタン自体は決して選ばない。
   function expandTarget(card) {
@@ -380,7 +425,7 @@
     for (var i = 0; i < toggles.length; i++) {
       if (!isExpandToggle(toggles[i])) continue;
       // 承認らしい文言を持つ行を優先する（同じカード内の別トグルより先に開く）。
-      if (APPROVAL_ROW_TEXT.test(textOf(toggles[i]))) return toggles[i];
+      if (APPROVAL_ROW_TEXT.test(textOf(toggles[i])) || REVIEW_ROW_TEXT.test(textOf(toggles[i]))) return toggles[i];
       if (!fallback) fallback = toggles[i];
     }
     return fallback;
@@ -471,7 +516,8 @@
         if (seen.has(preview) || preview.closest(CARD_SELECTOR)) continue;
         if (!isExpandToggle(preview)) continue;
         var markedPreview = preview.hasAttribute(ID_ATTR) || preview.hasAttribute(POLICY_ATTR);
-        if (!markedPreview && !APPROVAL_ROW_TEXT.test(textOf(preview))) continue;
+        if (!markedPreview && !APPROVAL_ROW_TEXT.test(textOf(preview)) &&
+            !REVIEW_ROW_TEXT.test(textOf(preview))) continue;
         if (overlapsCollected(preview)) continue;
         pushCard(previewDescriptor(preview), preview);
       }
@@ -501,9 +547,25 @@
         var row = rows[r];
         if (seen.has(row) || !isExpandToggle(row)) continue;
         if (row.closest('[data-testid="hatch-inline-approval-card"]')) continue;
-        if (!APPROVAL_ROW_TEXT.test(textOf(row))) continue;
+        if (!APPROVAL_ROW_TEXT.test(textOf(row)) && !REVIEW_ROW_TEXT.test(textOf(row))) continue;
         if (overlapsCollected(row)) continue;
         pushCard(previewDescriptor(row, 'collapsed'), row);
+      }
+    }
+
+    // 「一項工作需要檢閱 / 檢閱」行。aria-expanded を持たない形態があるため
+    // 上の切換控件経路では拾えない。行に具体的な検閱文言があり、クリック先が
+    // 構造で確認できる場合だけ preview として開き、中の承認カードは次の
+    // 走査で通常の核准規則に判定させる。開くこと自体は核准ではない。
+    if (RT.regex) {
+      // 全ボタン走査は上の fallback と共有し、走査回数を増やさない。
+      for (var v = 0; v < allButtons.length; v++) {
+        var candidate = allButtons[v];
+        if (seen.has(candidate)) continue;
+        if (candidate.closest('[data-testid="hatch-inline-approval-card"]')) continue;
+        if (!isReviewExpandTarget(candidate)) continue;
+        if (overlapsCollected(candidate)) continue;
+        pushCard(previewDescriptor(candidate, 'review'), candidate);
       }
     }
 
@@ -773,7 +835,11 @@
         var config = RT.config || {};
         if (config.dryRun || config.emergencyStopped) return;
         if (!entry.preview) return;
-        if (!isExpandToggle(entry.node)) return;
+        // 検閱行は aria-expanded を持たない形態があるため専用の構造検証を使う。
+        // どちらも実行直前に再確認し、承認アクションは決して押さない。
+        if (entry.review) {
+          if (!isReviewExpandTarget(entry.node)) return;
+        } else if (!isExpandToggle(entry.node)) return;
         entry.node.click();
         schedule(600);
         return;
