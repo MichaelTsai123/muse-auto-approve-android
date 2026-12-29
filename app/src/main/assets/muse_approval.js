@@ -44,6 +44,8 @@
     lastHeartbeat: 0,
     lastChats: '',
     queryClient: null,
+    queryClientRetryAt: 0,
+    lastScanAt: 0,
     observer: null,
     timer: null,
     pendingTimer: null
@@ -58,6 +60,14 @@
 
   function buttonLabel(el) {
     var text = textOf(el);
+    if (text) return text;
+    return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // レイアウト計算を伴う innerText / getClientRects の前に、textContent だけで
+  // 候補を絞るための安い事前判定。最終判定は従来どおり buttonLabel + isClickable。
+  function cheapLabel(el) {
+    var text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
     if (text) return text;
     return String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
   }
@@ -131,8 +141,13 @@
     }
   }
 
+  // react-query のクライアントを探す。見つからない間は間隔を空けて再試行する
+  // （毎回の走査で fiber ツリー全体を歩くと長文チャットで重くなるため）。
   function findQueryClient() {
     if (RT.queryClient) return RT.queryClient;
+    var now = Date.now();
+    if (now < RT.queryClientRetryAt) return null;
+    RT.queryClientRetryAt = now + 30000;
     var start = fiberOf(document.querySelector('[data-testid]') || document.body);
     if (!start) return null;
     var root = start;
@@ -140,7 +155,8 @@
     var stack = [root];
     for (var n = 0; stack.length && n < 50000; n++) {
       var fiber = stack.pop();
-      var value = fiber.memoizedProps && fiber.memoizedProps.value;
+      var props = fiber.memoizedProps;
+      var value = props && (props.value || props.client);
       if (value && typeof value.getQueryCache === 'function') {
         RT.queryClient = value;
         return value;
@@ -187,10 +203,13 @@
     var nodes = scope.querySelectorAll(BUTTON_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
       var b = nodes[i];
+      var cheap = cheapLabel(b);
+      var primary = matchesAny(b, PRIMARY_SELECTOR);
+      if (!primary && !RT.regex.always.test(cheap) && !RT.regex.once.test(cheap)) continue;
       if (!isClickable(b)) continue;
       var text = buttonLabel(b);
       if (!always && RT.regex.always.test(text)) always = b;
-      else if (!once && (RT.regex.once.test(text) || matchesAny(b, PRIMARY_SELECTOR))) once = b;
+      else if (!once && (RT.regex.once.test(text) || primary)) once = b;
     }
     if (!always && !once) return null;
     return { always: always, once: once, menu: scope.querySelector(MENU_SELECTOR) };
@@ -200,6 +219,7 @@
     if (!RT.regex) return false;
     var nodes = scope.querySelectorAll(BUTTON_SELECTOR);
     for (var i = 0; i < nodes.length; i++) {
+      if (!RT.regex.deny.test(cheapLabel(nodes[i]))) continue;
       if (RT.regex.deny.test(buttonLabel(nodes[i])) && isClickable(nodes[i])) return true;
     }
     return false;
@@ -311,7 +331,8 @@
     for (var n = 0; n < allButtons.length; n++) {
       var deny = allButtons[n];
       if (deny.closest(CARD_SELECTOR) || seen.has(deny)) continue;
-      if (!RT.regex || !RT.regex.deny.test(buttonLabel(deny)) || !isClickable(deny)) continue;
+      if (!RT.regex || !RT.regex.deny.test(cheapLabel(deny))) continue;
+      if (!RT.regex.deny.test(buttonLabel(deny)) || !isClickable(deny)) continue;
       var node = deny.parentElement;
       for (var depth = 0; node && depth < MAX_DEPTH; depth++, node = node.parentElement) {
         if (seen.has(node)) break;
@@ -518,28 +539,6 @@
     return typeof name === 'string' ? name.trim().slice(0, 80) : '';
   }
 
-  function findQueryClient() {
-    if (RT.queryClient) return RT.queryClient;
-    var nodes = document.querySelectorAll('body *');
-    for (var i = 0; i < nodes.length && i < 400; i++) {
-      var el = nodes[i];
-      for (var key in el) {
-        if (key.indexOf('__reactFiber$') !== 0) continue;
-        var fiber = el[key];
-        for (var d = 0; fiber && d < 20; d++) {
-          var props = fiber.memoizedProps;
-          var client = props && props.client;
-          if (client && typeof client.getQueryCache === 'function') {
-            RT.queryClient = client;
-            return client;
-          }
-          fiber = fiber.return;
-        }
-      }
-    }
-    return null;
-  }
-
   // 直近のキャッシュを浅く走査し、非終端→終端の遷移だけを返す。初回観測は記録のみ。
   function collectTaskTransitions(now) {
     var client = findQueryClient();
@@ -627,6 +626,11 @@
   RT.applyCommands = applyCommands;
   RT.scan = function (force) {
     if (!RT.alive) return;
+    if (document.visibilityState === 'hidden') return;
+    var now = Date.now();
+    // 定時走査と DOM 変動の走査が重なったら片方を省く（強制時は除く）
+    if (!force && now - RT.lastScanAt < 1200) return;
+    RT.lastScanAt = now;
     bridgeTick();
     report(!!force);
   };
@@ -681,6 +685,9 @@
     console.warn('[MAA] observer failed', e);
   }
   RT.timer = setInterval(function () { RT.scan(); }, SCAN_INTERVAL_MS);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') RT.scan(true);
+  });
 
   bridgeTick();
   installViewportFix();
