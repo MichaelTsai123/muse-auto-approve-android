@@ -17,6 +17,7 @@ class WebAppBridge(
     private val chatsSink: (String) -> Unit,
     private val clickResultSink: (clickId: String, kind: String) -> Unit,
     private val tasksSink: (String) -> Unit = {},
+    private val diagnosticsSink: (String) -> Unit = {},
 ) {
 
     @JavascriptInterface
@@ -43,10 +44,18 @@ class WebAppBridge(
         tasksSink(payload)
     }
 
+    /** 件数と失敗カテゴリだけの診断。本文・チャット名は含まない。 */
+    @JavascriptInterface
+    fun onDiagnostics(payload: String) {
+        if (!isTrustedPage() || payload.length > MAX_DIAGNOSTICS_PAYLOAD) return
+        diagnosticsSink(payload)
+    }
+
     private companion object {
         const val MAX_CARDS_PAYLOAD = 200_000
         const val MAX_CHATS_PAYLOAD = 20_000
         const val MAX_TASKS_PAYLOAD = 20_000
+        const val MAX_DIAGNOSTICS_PAYLOAD = 1_000
         const val MAX_ID = 200
     }
 }

@@ -91,6 +91,8 @@
     <string name="settings_open_background_desc">Expands one collapsed approval at a time so it can be read.</string>
     <string name="settings_keep_screen_on">Keep the screen on while monitoring</string>
     <string name="settings_keep_screen_on_desc">Keeps the display on only while this app is in the foreground with auto-approval on. Uses more battery.</string>
+    <string name="settings_auto_switch_chat">Auto-switch to chat with pending approval</string>
+    <string name="settings_auto_switch_chat_desc">When another chat has a pending approval and none is visible here, switches chats inside this app\'s small window only. Never touches the official Muse app. Off keeps the original behavior. Recommended if the small window usually stays hidden and is only pulled out for a few seconds.</string>
     <string name="settings_dry_run">Dry run (log only)</string>
     <string name="settings_dry_run_desc">Records what would be approved without clicking. Turn it off to approve for real.</string>
     <string name="settings_remind">Repeat the waiting reminder</string>
@@ -211,6 +213,10 @@
     <string name="settings_diagnostics_cards">Cards seen</string>
     <string name="settings_diagnostics_pending">Waiting for approval</string>
     <string name="settings_diagnostics_reports">Reports received</string>
+    <string name="settings_diagnostics_previews">Collapsed previews seen</string>
+    <string name="settings_diagnostics_review_rows">Needs-review rows / anchors</string>
+    <string name="settings_diagnostics_expand_clicks">Expand clicks</string>
+    <string name="settings_diagnostics_last_expand">Last expand result</string>
     <string name="settings_diagnostics_error">Last error</string>
     <string name="settings_diagnostics_rescan">Scan again</string>
 

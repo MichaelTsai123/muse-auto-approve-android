@@ -175,6 +175,12 @@ fun SettingsScreen(
                         onCheckedChange = { value -> controller.update { it.copy(openBackground = value) } },
                     )
                     SwitchRow(
+                        title = stringResource(R.string.settings_auto_switch_chat),
+                        description = stringResource(R.string.settings_auto_switch_chat_desc),
+                        checked = settings.autoSwitchChat,
+                        onCheckedChange = { value -> controller.update { it.copy(autoSwitchChat = value) } },
+                    )
+                    SwitchRow(
                         title = stringResource(R.string.settings_dry_run),
                         description = stringResource(R.string.settings_dry_run_desc),
                         checked = settings.dryRun,
@@ -444,6 +450,15 @@ fun SettingsScreen(
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_cards), diagnostics.cards.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_pending), diagnostics.pending.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_reports), diagnostics.reports.toString())
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_previews), diagnostics.previews.toString())
+                    DiagnosticRow(
+                        stringResource(R.string.settings_diagnostics_review_rows),
+                        "${diagnostics.reviewRows} / ${diagnostics.reviewAnchors}",
+                    )
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_expand_clicks), diagnostics.expandClicks.toString())
+                    diagnostics.lastExpandResult?.let { result ->
+                        DiagnosticRow(stringResource(R.string.settings_diagnostics_last_expand), result)
+                    }
                     diagnostics.lastError?.let { error ->
                         DiagnosticRow(stringResource(R.string.settings_diagnostics_error), error)
                     }
