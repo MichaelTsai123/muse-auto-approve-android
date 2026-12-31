@@ -402,6 +402,10 @@ test('auto-switches inside the WebView to the chat holding the pending card', as
     rt.scan(true);
     rt.configure({ enabled: true, openBackground: false, autoSwitchChat: true, patterns });
     rt.scan(true);
+    // Service/Activity revoked ownership while policy remains enabled:
+    // autonomous chat switching must not click either.
+    rt.configure({ enabled: true, openBackground: true, autoSwitchChat: true, nativeMonitoring: false, patterns });
+    rt.scan(true);
     const composer = document.getElementById('composer');
     composer.value = '打字中';
     composer.focus();

@@ -30,4 +30,18 @@ class MonitoringStateTest {
         assertEquals(MonitoringState.EMERGENCY, MonitoringState.of(true, true, true))
         assertFalse(MonitoringState.EMERGENCY.isMonitoring)
     }
+
+    @Test
+    fun opted_in_service_can_monitor_when_backgrounded_or_screen_off() {
+        assertEquals(MonitoringState.BACKGROUND_SERVICE, MonitoringState.of(false, true, false, true))
+        assertEquals(MonitoringState.BACKGROUND_SERVICE, MonitoringState.of(true, false, false, true))
+        assertTrue(MonitoringState.of(false, false, false, true).isMonitoring)
+        assertEquals(MonitoringState.FOREGROUND, MonitoringState.of(true, true, false, true))
+    }
+
+    @Test
+    fun emergency_stop_overrides_background_service() {
+        assertEquals(MonitoringState.EMERGENCY, MonitoringState.of(false, false, true, true))
+        assertFalse(MonitoringState.of(false, false, true, true).isMonitoring)
+    }
 }

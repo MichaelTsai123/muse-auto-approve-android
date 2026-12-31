@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.ContextCompat
 import com.tonbiattack.museautoapprove.i18n.LocaleHelper
+import com.tonbiattack.museautoapprove.monitor.MonitoringSession
 import com.tonbiattack.museautoapprove.notify.PendingNotifier
 import com.tonbiattack.museautoapprove.ui.MuseApp
 import com.tonbiattack.museautoapprove.ui.MuseTheme
@@ -19,12 +20,13 @@ import com.tonbiattack.museautoapprove.web.MuseUrlPolicy
 class MainActivity : ComponentActivity() {
 
     private lateinit var controller: MuseController
+    private val uiOwner = Any()
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> controller.setScreenOn(false)
-                Intent.ACTION_SCREEN_ON -> controller.setScreenOn(true)
+                Intent.ACTION_SCREEN_OFF -> if (MonitoringSession.ownsUi(uiOwner)) controller.setScreenOn(false)
+                Intent.ACTION_SCREEN_ON -> if (MonitoringSession.ownsUi(uiOwner)) controller.setScreenOn(true)
             }
         }
     }
@@ -37,7 +39,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        controller = MuseController(this)
+        controller = MonitoringSession.acquireUi(applicationContext, uiOwner)
         controller.onLanguageChanged = { recreate() }
 
         // 消灯すると WebView の走査が止まる。止まったことを画面に出すため、点灯状態を追う。
@@ -97,19 +99,32 @@ class MainActivity : ComponentActivity() {
             .firstOrNull { MuseUrlPolicy.isTrusted(it) }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (MonitoringSession.ownsUi(uiOwner)) controller.setActivityVisible(true)
+    }
+
+    override fun onStop() {
+        if (MonitoringSession.ownsUi(uiOwner)) controller.setActivityVisible(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
-        controller.setForeground(true)
+        if (MonitoringSession.ownsUi(uiOwner)) {
+            controller.setScreenOn(getSystemService(android.os.PowerManager::class.java)?.isInteractive == true)
+            controller.setForeground(true)
+        }
     }
 
     override fun onPause() {
-        controller.setForeground(false)
+        if (MonitoringSession.ownsUi(uiOwner)) controller.setForeground(false)
         super.onPause()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
-        controller.shutdown()
+        MonitoringSession.releaseUi(uiOwner)
         super.onDestroy()
     }
 

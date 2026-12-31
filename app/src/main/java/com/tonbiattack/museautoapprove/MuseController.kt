@@ -2,6 +2,7 @@ package com.tonbiattack.museautoapprove
 
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,9 @@ import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import com.tonbiattack.museautoapprove.core.Hosts
 import com.tonbiattack.museautoapprove.data.ActionRule
 import com.tonbiattack.museautoapprove.data.AppSettings
@@ -27,6 +31,7 @@ import com.tonbiattack.museautoapprove.engine.CardParser
 import com.tonbiattack.museautoapprove.engine.Patterns
 import com.tonbiattack.museautoapprove.engine.PendingApproval
 import com.tonbiattack.museautoapprove.monitor.MonitoringState
+import com.tonbiattack.museautoapprove.monitor.BackgroundMonitorService
 import com.tonbiattack.museautoapprove.notify.MuseTileService
 import com.tonbiattack.museautoapprove.notify.PendingNotifier
 import com.tonbiattack.museautoapprove.web.MuseChromeClient
@@ -53,12 +58,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * 画面とロジックの橋渡し。WebView の生成、カード評価のスレッド管理、設定の保存、
  * 通知の更新をまとめて持つ。画面（Compose）はここの Flow とメソッドだけを使う。
  */
-class MuseController(private val context: Context) {
+class MuseController(context: Context) {
 
     private val appContext = context.applicationContext
 
@@ -75,6 +81,9 @@ class MuseController(private val context: Context) {
 
     /** いま WebView が動いているか。画面消灯・バックグラウンドでは止まる。 */
     val monitoring = MutableStateFlow(MonitoringState.BACKGROUND)
+
+    /** Runtime opt-in only; never restored from backup or started on boot. */
+    val backgroundActive = MutableStateFlow(false)
 
     /**
      * 監視が中断されたまま復帰したか。復帰後の最初の走査が届くと false に戻る。
@@ -119,8 +128,15 @@ class MuseController(private val context: Context) {
 
     private var script: String? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private var foreground = false
-    private var screenOn = true
+    private var browserHost: FrameLayout? = null
+    private var browserContext: MutableContextWrapper? = null
+    @Volatile private var closed = false
+    @Volatile private var generation = 0L
+    @Volatile private var foreground = false
+    // A visible multi-window Activity may not be resumed/focused. The existing
+    // compact floating-window scanner must continue when the Activity remains visible.
+    @Volatile private var activityVisible = false
+    @Volatile private var screenOn = true
     private var interruptedAt = 0L
     private var notifiedCount = 0
     private var notifiedUrl = ""
@@ -137,6 +153,7 @@ class MuseController(private val context: Context) {
     }
 
     private fun applyExternalSettings(value: AppSettings) {
+        invalidateCommands()
         if (!value.enabled || value.emergencyStopped) {
             engine.clearPending()
             pending.value = emptyList()
@@ -148,8 +165,50 @@ class MuseController(private val context: Context) {
         MuseTileService.requestRefresh(appContext)
     }
 
-    fun createWebView(hostContext: Context): WebView {
-        val view = MuseWebViewFactory.create(hostContext)
+    /** AndroidView owns a holder, never the service-owned WebView itself. */
+    fun createBrowserHost(hostContext: Context): FrameLayout {
+        val host = FrameLayout(hostContext)
+        browserHost = host
+        if (webView == null) createWebView()
+        syncBrowserHost()
+        return host
+    }
+
+    fun releaseBrowserHost() {
+        browserHost = null
+        syncBrowserHost()
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+    }
+
+    private fun syncBrowserHost() {
+        val view = webView ?: return
+        val host = browserHost
+        if (host != null && (!backgroundActive.value || (activityVisible && screenOn))) {
+            if (view.parent !== host) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                browserContext?.baseContext = host.context
+                host.addView(view, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+            return
+        }
+        // Detached service view still needs geometry to perform DOM visibility checks.
+        val width = view.width.takeIf { it > 0 } ?: appContext.resources.displayMetrics.widthPixels
+        val height = view.height.takeIf { it > 0 } ?: appContext.resources.displayMetrics.heightPixels
+        (view.parent as? ViewGroup)?.removeView(view)
+        browserContext?.baseContext = appContext
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, width, height)
+    }
+
+    private fun createWebView(): WebView {
+        val wrapper = MutableContextWrapper(appContext)
+        browserContext = wrapper
+        val view = MuseWebViewFactory.create(wrapper)
         view.addJavascriptInterface(
             WebAppBridge(
                 isTrustedPage = { trustedPage },
@@ -164,6 +223,7 @@ class MuseController(private val context: Context) {
         view.webViewClient = MuseWebViewClient(
             onBlockedNavigation = ::openExternally,
             onPageStarted = { trusted ->
+                invalidateCommands()
                 trustedPage = trusted
                 if (trusted) onPageStarted()
             },
@@ -177,7 +237,9 @@ class MuseController(private val context: Context) {
                 loading.value = false
             },
             onRenderProcessGone = {
+                invalidateCommands()
                 trustedPage = false
+                diagnostics.value = diagnostics.value.copy(lastError = "renderer-gone", lastReportAt = 0)
                 pageError.value = true
                 loading.value = false
             },
@@ -188,8 +250,12 @@ class MuseController(private val context: Context) {
                 if (value >= 100) loading.value = false
             },
             onFileChooser = { callback ->
-                fileCallback = callback
-                requestFileChooser?.invoke()
+                if (foreground && screenOn && requestFileChooser != null) {
+                    fileCallback = callback
+                    requestFileChooser?.invoke()
+                } else {
+                    callback.onReceiveValue(null)
+                }
             },
             onBlockedWindow = { messages.tryEmit(R.string.window_blocked) },
         )
@@ -231,6 +297,9 @@ class MuseController(private val context: Context) {
      * 設定・信頼ルール・履歴は消さない。承認ロジックには触れない。
      */
     fun signOut() {
+        setBackgroundActive(false)
+        BackgroundMonitorService.stop(appContext)
+        invalidateCommands()
         trustedPage = false
         engine.clearPending()
         pending.value = emptyList()
@@ -240,6 +309,7 @@ class MuseController(private val context: Context) {
         CookieManager.getInstance().removeAllCookies {
             CookieManager.getInstance().flush()
             mainHandler.post {
+                if (closed || webView !== view) return@post
                 view?.clearCache(true)
                 view?.clearHistory()
                 view?.clearFormData()
@@ -253,9 +323,22 @@ class MuseController(private val context: Context) {
     fun setForeground(value: Boolean) {
         if (foreground == value) return
         foreground = value
-        if (value) resumeMonitoring() else pauseMonitoring()
-        refreshMonitoring()
+        // Keep focused-window behavior for file selection and notifications.
+        if (value) resumeMonitoring()
         updateNotification()
+    }
+
+    fun setActivityVisible(value: Boolean) {
+        if (activityVisible == value) return
+        activityVisible = value
+        if (!value && !backgroundActive.value) {
+            invalidateCommands()
+            pauseMonitoring()
+        }
+        syncBrowserHost()
+        refreshMonitoring()
+        pushConfig()
+        if (value && screenOn) resumeMonitoring()
     }
 
     /**
@@ -279,9 +362,12 @@ class MuseController(private val context: Context) {
     fun setScreenOn(value: Boolean) {
         if (screenOn == value) return
         screenOn = value
+        if (!value && !backgroundActive.value) invalidateCommands()
+        syncBrowserHost()
+        pushConfig()
         if (value) {
-            if (foreground) resumeMonitoring()
-        } else {
+            if (activityVisible) resumeMonitoring()
+        } else if (!backgroundActive.value) {
             pauseMonitoring()
         }
         refreshMonitoring()
@@ -313,10 +399,55 @@ class MuseController(private val context: Context) {
 
     private fun refreshMonitoring() {
         monitoring.value = MonitoringState.of(
-            foreground = foreground,
+            foreground = activityVisible,
             screenOn = screenOn,
             emergencyStopped = settings.value.emergencyStopped,
+            backgroundService = backgroundActive.value,
         )
+    }
+
+    fun canStartBackgroundMonitoring(): Boolean {
+        val current = settings.value
+        return !closed && current.enabled && current.riskAccepted && !current.emergencyStopped &&
+            webView?.let { trustedPage && MuseUrlPolicy.isTrusted(it.url) } == true && !pageError.value
+    }
+
+    fun setBackgroundActive(value: Boolean) {
+        if (backgroundActive.value == value) return
+        backgroundActive.value = value
+        invalidateCommands()
+        if (value) diagnostics.value = diagnostics.value.copy(lastReportAt = 0)
+        if (!value && (!activityVisible || !screenOn)) pauseMonitoring()
+        syncBrowserHost()
+        refreshMonitoring()
+        pushConfig()
+        if (value) requestScan()
+    }
+
+    /** A native main-looper heartbeat, independent of throttled page timers. */
+    fun backgroundTick() {
+        if (!backgroundActive.value || !canStartBackgroundMonitoring()) return
+        val view = webView ?: return
+        if (!trustedPage || !MuseUrlPolicy.isTrusted(view.url)) return
+        if (!foreground || !screenOn) {
+            view.onResume()
+            view.resumeTimers()
+            requestScan()
+        }
+    }
+
+    private fun canDispatch(): Boolean =
+        !closed && trustedPage && !pageError.value && (activityVisible && screenOn ||
+            backgroundActive.value && settings.value.enabled && settings.value.riskAccepted && !settings.value.emergencyStopped)
+
+    private fun invalidateCommands() {
+        generation++
+        val view = webView ?: return
+        if (trustedPage && MuseUrlPolicy.isTrusted(view.url)) {
+            runCatching {
+                view.evaluateJavascript("window.__MAA_ANDROID_RUNTIME__ && window.__MAA_ANDROID_RUNTIME__.cancelCommands()", null)
+            }
+        }
     }
 
     fun onFileChosen(uri: Uri?) {
@@ -326,6 +457,8 @@ class MuseController(private val context: Context) {
     }
 
     fun shutdown() {
+        closed = true
+        invalidateCommands()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         worker.shutdownNow()
@@ -333,7 +466,9 @@ class MuseController(private val context: Context) {
         val view = webView
         webView = null
         if (view != null) {
+            (view.parent as? ViewGroup)?.removeView(view)
             view.removeJavascriptInterface(BRIDGE_NAME)
+            view.stopLoading()
             view.destroy()
         }
     }
@@ -343,6 +478,7 @@ class MuseController(private val context: Context) {
     fun update(transform: (AppSettings) -> AppSettings) {
         val before = settings.value
         val after = settingsRepo.update(transform)
+        invalidateCommands()
         if (!after.enabled || after.emergencyStopped) {
             engine.clearPending()
             pending.value = emptyList()
@@ -358,6 +494,7 @@ class MuseController(private val context: Context) {
     fun resetSettings() {
         val before = settings.value
         val after = settingsRepo.reset()
+        invalidateCommands()
         engine.reset()
         engine.clearHandled()
         pending.value = emptyList()
@@ -379,6 +516,7 @@ class MuseController(private val context: Context) {
     /** 設定の復元。形式が違う・読めないときは false で、今の設定は変えない。 */
     fun importSettings(text: String): Boolean {
         val imported = settingsRepo.importJson(text) ?: return false
+        invalidateCommands()
         engine.clearPending()
         pending.value = emptyList()
         pushConfig()
@@ -490,10 +628,10 @@ class MuseController(private val context: Context) {
         val code = existing ?: loadScript().also { script = it }
         val configure = configureCall()
         val scan = scanCall()
-        view.post {
-            view.evaluateJavascript(code, null)
-            view.evaluateJavascript(configure, null)
-            view.evaluateJavascript(scan, null)
+        evaluateOnMain(view) {
+            it.evaluateJavascript(code, null)
+            it.evaluateJavascript(configure, null)
+            it.evaluateJavascript(scan, null)
         }
     }
 
@@ -503,7 +641,7 @@ class MuseController(private val context: Context) {
     private fun pushConfig() {
         val view = webView ?: return
         val call = configureCall()
-        view.post { view.evaluateJavascript(call, null) }
+        evaluateOnMain(view) { it.evaluateJavascript(call, null) }
     }
 
     /** 診断画面の「再スキャン」から呼ぶ。 */
@@ -528,13 +666,25 @@ class MuseController(private val context: Context) {
     private fun requestScan() {
         val view = webView ?: return
         val call = scanCall()
-        view.post { view.evaluateJavascript(call, null) }
+        evaluateOnMain(view) { it.evaluateJavascript(call, null) }
+    }
+
+    /** View.post() queues work until attachment; this session also owns a detached view. */
+    private fun evaluateOnMain(view: WebView, action: (WebView) -> Unit) {
+        mainHandler.post {
+            if (!closed && webView === view && trustedPage && MuseUrlPolicy.isTrusted(view.url)) {
+                action(view)
+            }
+        }
     }
 
     private fun configureCall(): String {
         val current = settings.value
         val config = buildJsonObject {
             put("enabled", current.enabled && !current.emergencyStopped)
+            // Keep in-page chat navigation and delayed commands stopped when
+            // neither the visible activity nor explicitly started service owns scanning.
+            put("nativeMonitoring", canDispatch())
             // 展開クリックも乾跑・緊急停止では止めるため、JS 側にも渡す。
             put("dryRun", current.dryRun)
             put("emergencyStopped", current.emergencyStopped)
@@ -554,6 +704,7 @@ class MuseController(private val context: Context) {
         "window.__MAA_ANDROID_RUNTIME__ && window.__MAA_ANDROID_RUNTIME__.scan(true)"
 
     private fun onCardsJson(payload: String) {
+        if (closed || !canDispatch()) return
         val cards = runCatching { json.decodeFromString<List<RawCard>>(payload) }.fold(
             onSuccess = { raw -> raw.map { it.toCard() } },
             onFailure = { error ->
@@ -566,7 +717,7 @@ class MuseController(private val context: Context) {
             },
         )
         Log.d(TAG, "cards=${cards.size} enabled=${settings.value.enabled}")
-        val snapshot = settings.value
+        val epoch = generation
         val now = System.currentTimeMillis()
         diagnostics.value = diagnostics.value.copy(
             lastReportAt = now,
@@ -575,14 +726,26 @@ class MuseController(private val context: Context) {
             previews = cards.count { it.preview },
             lastError = null,
         )
-        worker.execute {
-            val outcome = engine.evaluate(cards, snapshot)
-            Log.d(TAG, "decision clicks=${outcome.clicks.size} pending=${outcome.pending.size} logs=${outcome.logs.size}")
-            pending.value = outcome.pending
-            diagnostics.value = diagnostics.value.copy(pending = outcome.pending.size)
-            if (outcome.logs.isNotEmpty()) historyRepo.addAll(outcome.logs)
-            dispatch(outcome)
-            updateNotification()
+        try {
+            worker.execute {
+                if (!canDispatch() || generation != epoch) return@execute
+                val snapshot = settings.value
+                val outcome = engine.evaluate(cards, snapshot)
+                mainHandler.post {
+                    if (closed) return@post
+                    if (outcome.logs.isNotEmpty()) historyRepo.addAll(outcome.logs)
+                    if (!canDispatch() || generation != epoch || settings.value != snapshot) {
+                        outcome.clicks.forEach { command -> onClickResult(command.clickId, "blocked") }
+                        return@post
+                    }
+                    pending.value = outcome.pending
+                    diagnostics.value = diagnostics.value.copy(pending = outcome.pending.size)
+                    dispatch(outcome, epoch, snapshot)
+                    updateNotification()
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            // A queued WebView callback raced with explicit session shutdown.
         }
     }
 
@@ -648,7 +811,7 @@ class MuseController(private val context: Context) {
         }
     }
 
-    private fun dispatch(outcome: ApprovalEngine.Outcome) {
+    private fun dispatch(outcome: ApprovalEngine.Outcome, epoch: Long, snapshot: AppSettings) {
         if (outcome.clicks.isEmpty() && outcome.expandToken == null) return
         val view = webView ?: return
         val actions = buildJsonArray {
@@ -670,7 +833,12 @@ class MuseController(private val context: Context) {
             }
         }
         val call = "window.__MAA_ANDROID_RUNTIME__ && window.__MAA_ANDROID_RUNTIME__.applyCommands($actions)"
-        view.post { view.evaluateJavascript(call, null) }
+        if (webView === view && trustedPage && MuseUrlPolicy.isTrusted(view.url) &&
+            canDispatch() && generation == epoch && settings.value == snapshot && !snapshot.emergencyStopped) {
+            view.evaluateJavascript(call, null)
+        } else {
+            outcome.clicks.forEach { command -> onClickResult(command.clickId, "blocked") }
+        }
     }
 
     private fun updateNotification() {
@@ -729,6 +897,7 @@ class MuseController(private val context: Context) {
     }
 
     private fun openExternally(url: String) {
+        if (!foreground || !screenOn) return
         if (!MuseUrlPolicy.isExternalHttp(url)) {
             messages.tryEmit(R.string.blocked_link)
             return

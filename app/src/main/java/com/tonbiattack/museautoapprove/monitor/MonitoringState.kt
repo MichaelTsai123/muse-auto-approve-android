@@ -17,20 +17,24 @@ enum class MonitoringState {
     /** 画面が消灯している。前面にあってもタイマーは止まる。 */
     SCREEN_OFF,
 
+    /** The foreground service has opted into background ticks; reports may still stall. */
+    BACKGROUND_SERVICE,
+
     /** 緊急停止中。設定に関係なく何もしない。 */
     EMERGENCY,
     ;
 
     val isMonitoring: Boolean
-        get() = this == FOREGROUND
+        get() = this == FOREGROUND || this == BACKGROUND_SERVICE
 
     companion object {
         /**
          * 画面の状態から監視状態を決める。緊急停止が最優先で、その次に前面かどうか、
          * 最後に消灯かどうかを見る（前面でも消灯していれば走査は止まる）。
          */
-        fun of(foreground: Boolean, screenOn: Boolean, emergencyStopped: Boolean): MonitoringState = when {
+        fun of(foreground: Boolean, screenOn: Boolean, emergencyStopped: Boolean, backgroundService: Boolean = false): MonitoringState = when {
             emergencyStopped -> EMERGENCY
+            backgroundService && (!foreground || !screenOn) -> BACKGROUND_SERVICE
             !foreground -> BACKGROUND
             !screenOn -> SCREEN_OFF
             else -> FOREGROUND

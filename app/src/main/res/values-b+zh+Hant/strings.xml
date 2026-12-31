@@ -244,4 +244,12 @@
     <string name="risk_unknown">無法辨識的請求</string>
     <string name="risk_purchase">購買或結帳</string>
     <string name="risk_destructive">破壞性變更</string>
+    <string name="settings_background_monitor">背景監控（實驗性）</string>
+    <string name="settings_background_monitor_desc">先啟用自動核可並登入 Muse，再啟動背景監控。關閉畫面或切換 App 時，透過常駐通知維持 WebView 監控。Android 仍可能暫停背景掃描；可從通知或此開關停止。</string>
+    <string name="background_permission_then_start">請允許通知，再重新啟用背景監控。</string>
+    <string name="background_start_failed">無法啟動背景監控。請確認通知設定並開啟已載入的 Muse 頁面。</string>
+    <string name="background_notification_title">Muse 背景監控</string>
+    <string name="background_notification_fresh">最近 20 秒內收到掃描回報。</string>
+    <string name="background_notification_waiting">正在等待新的掃描回報；系統可能已暫停頁面。</string>
+    <string name="background_stop">停止背景監控</string>
 </resources>

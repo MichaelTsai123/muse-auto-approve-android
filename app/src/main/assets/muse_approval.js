@@ -46,6 +46,7 @@
     tokens: new Map(),
     nodeTokens: new WeakMap(),
     nextToken: 1,
+    commandEpoch: 0,
     settleUntil: new WeakMap(),
     lastSignature: '',
     lastHeartbeat: 0,
@@ -607,7 +608,7 @@
   function maybeSwitchToPendingChat(cards) {
     var now = Date.now();
     var config = RT.config || {};
-    if (!config.enabled || !config.autoSwitchChat || !config.openBackground || config.dryRun || config.emergencyStopped) return;
+    if (config.nativeMonitoring === false || !config.enabled || !config.autoSwitchChat || !config.openBackground || config.dryRun || config.emergencyStopped) return;
     if (cards.length) {
       // ただし preview を何度開いても展開しないまま残る場合、それが切換を
       // 永久に塞がないよう、展開が行き詰まった preview だけなら切換も試す。
@@ -758,7 +759,8 @@
     return kind;
   }
 
-  async function clickAllow(entry, preferAlways) {
+  async function clickAllow(entry, preferAlways, epoch) {
+    if (epoch !== RT.commandEpoch || (RT.config && RT.config.nativeMonitoring === false)) return 'blocked';
     var buttons = entry.buttons;
     if (!buttons) return 'gone';
 
@@ -766,6 +768,7 @@
       var alwaysItem = await openMenuItem(buttons.menu, function (label) {
         return RT.regex.always.test(label);
       });
+      if (epoch !== RT.commandEpoch || (RT.config && RT.config.nativeMonitoring === false)) return 'blocked';
       return alwaysItem ? clickAndReport(alwaysItem, 'always') : 'gone';
     }
 
@@ -775,10 +778,12 @@
       var onceItem = await openMenuItem(buttons.menu, function (label) {
         return RT.regex.once.test(label) && !RT.regex.always.test(label);
       });
+      if (epoch !== RT.commandEpoch || (RT.config && RT.config.nativeMonitoring === false)) return 'blocked';
       return onceItem ? clickAndReport(onceItem, 'once') : 'gone';
     }
 
     var target = preferAlways ? (buttons.always || buttons.once) : buttons.once;
+    if (epoch !== RT.commandEpoch || (RT.config && RT.config.nativeMonitoring === false)) return 'blocked';
     if (!target) return 'gone';
     return clickAndReport(target, target === buttons.always ? 'always' : 'once');
   }
@@ -794,7 +799,12 @@
     // 押してよいかの判断は Kotlin 側が済ませている。ここで enabled を見ると、
     // 自動承認オフのときに「今回だけ許可」も実行できなくなる。
     if (!RT.alive) return;
+    var epoch = RT.commandEpoch;
     actions.forEach(function (action) {
+      if (epoch !== RT.commandEpoch || (RT.config && RT.config.nativeMonitoring === false)) {
+        notifyResult(action.c, action.a === 'expand' ? 'expand-rejected:gated' : 'blocked');
+        return;
+      }
       var entry = RT.tokens.get(action.t);
       if (!entry || !entry.node || !entry.node.isConnected) {
         notifyResult(action.c, 'gone');
@@ -846,7 +856,7 @@
         return;
       }
       RT.settleUntil.set(entry.body, Date.now() + SETTLE_MS);
-      clickAllow(entry, !!action.p).then(function (kind) {
+      clickAllow(entry, !!action.p, epoch).then(function (kind) {
         notifyResult(action.c, kind);
         schedule(600);
       }).catch(function () {
@@ -1102,6 +1112,7 @@
 
   RT.configure = configure;
   RT.applyCommands = applyCommands;
+  RT.cancelCommands = function () { RT.commandEpoch++; };
   RT.scan = function (force) {
     // 定期走査と DOM 変更後の走査をまとめる。変更が続いても 2 秒ごとに走査する。
     clearTimeout(RT.pendingTimer);
