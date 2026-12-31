@@ -230,8 +230,9 @@ class MuseController(private val context: Context) {
      */
     fun signOut() {
         trustedPage = false
-        engine.clearPending()
+        engine.reset()
         pending.value = emptyList()
+        updateNotification()
         val view = webView
         view?.stopLoading()
         WebStorage.getInstance().deleteAllData()
