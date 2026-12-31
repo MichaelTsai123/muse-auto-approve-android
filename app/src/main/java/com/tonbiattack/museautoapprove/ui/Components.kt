@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -172,27 +173,34 @@ fun StatusChip(settings: AppSettings, onClick: () -> Unit) {
         container = MaterialTheme.colorScheme.surfaceVariant
         content = MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Row(
+    Box(
         modifier = Modifier
-            .padding(horizontal = 2.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(50))
-            .background(container)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(content),
-        )
-        Text(
-            text = stringResource(textRes),
-            style = MaterialTheme.typography.labelMedium,
-            color = content,
-            modifier = Modifier.padding(start = 6.dp),
-        )
+                .clip(RoundedCornerShape(50))
+                .background(container)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(content),
+            )
+            Text(
+                text = stringResource(textRes),
+                style = MaterialTheme.typography.labelMedium,
+                color = content,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
     }
 }
 
@@ -251,8 +259,11 @@ fun reasonText(reason: PolicyReason): String = stringResource(
         PolicyReason.EMERGENCY -> R.string.reason_emergency
         PolicyReason.PURCHASE -> R.string.reason_purchase
         PolicyReason.DESTRUCTIVE -> R.string.reason_destructive
+        PolicyReason.SENSITIVE -> R.string.reason_sensitive
         PolicyReason.UNTRUSTED -> R.string.reason_untrusted
         PolicyReason.UNKNOWN -> R.string.reason_unknown
+        PolicyReason.INSUFFICIENT -> R.string.reason_insufficient
+        PolicyReason.AMBIGUOUS -> R.string.reason_ambiguous
         PolicyReason.RATE_LIMITED -> R.string.reason_rate_limited
         PolicyReason.RETRY_EXHAUSTED -> R.string.reason_retry_exhausted
     },
@@ -310,6 +321,8 @@ fun riskText(host: String, action: String, title: String, policy: String, kind: 
         stringResource(R.string.risk_purchase)
     } else if (Patterns.DESTRUCTIVE.containsMatchIn(headline)) {
         stringResource(R.string.risk_destructive)
+    } else if (Patterns.SENSITIVE.containsMatchIn(headline)) {
+        stringResource(R.string.risk_sensitive)
     } else {
         stringResource(
             when {
