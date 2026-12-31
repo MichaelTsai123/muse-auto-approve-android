@@ -24,6 +24,7 @@
     <string name="action_reload">重新載入</string>
     <string name="action_delete">刪除</string>
     <string name="action_cancel">取消</string>
+    <string name="action_more">瀏覽器控制項</string>
     <string name="action_add">新增</string>
     <string name="label_unknown">未知請求</string>
     <string name="upload_to">上傳到 %1$s</string>
@@ -46,8 +47,11 @@
     <string name="reason_emergency">緊急停止已啟動</string>
     <string name="reason_purchase">購買永遠不會自動核准</string>
     <string name="reason_destructive">破壞性動作需要手動核准</string>
+    <string name="reason_sensitive">涉及機密或憑證的動作需要手動核准</string>
     <string name="reason_untrusted">不在信任清單中</string>
     <string name="reason_unknown">未知請求，請自行確認</string>
+    <string name="reason_insufficient">請求類型或目的地缺漏，請自行確認</string>
+    <string name="reason_ambiguous">請求內容互相矛盾，請自行確認</string>
     <string name="reason_rate_limited">核准次數過多，稍等一下</string>
     <string name="reason_retry_exhausted">核准卡沒有回應</string>
 
@@ -230,4 +234,5 @@
     <string name="risk_unknown">無法辨識的請求</string>
     <string name="risk_purchase">購買或結帳</string>
     <string name="risk_destructive">破壞性變更</string>
+    <string name="risk_sensitive">包含機密或憑證</string>
 </resources>
