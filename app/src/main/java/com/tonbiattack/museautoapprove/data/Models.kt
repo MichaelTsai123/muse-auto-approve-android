@@ -154,4 +154,4 @@ fun AppSettings.normalized(): AppSettings {
     )
 }
 
-val SUPPORTED_LANGUAGES = setOf("auto", "ja", "en")
+val SUPPORTED_LANGUAGES = setOf("auto", "ja", "en", "zh-TW")

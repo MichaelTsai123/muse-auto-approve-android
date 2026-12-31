@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +60,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.widget.Toast
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     controller: MuseController,
@@ -319,10 +322,11 @@ fun SettingsScreen(
 
             item {
                 SectionCard(title = stringResource(R.string.settings_language_title)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LanguageChip("auto", R.string.settings_language_auto, settings, controller)
                         LanguageChip("ja", R.string.settings_language_ja, settings, controller)
                         LanguageChip("en", R.string.settings_language_en, settings, controller)
+                        LanguageChip("zh-TW", R.string.settings_language_zh_tw, settings, controller)
                     }
                 }
             }
