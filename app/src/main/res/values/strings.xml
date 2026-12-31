@@ -229,4 +229,12 @@
     <string name="risk_unknown">Unrecognised request</string>
     <string name="risk_purchase">Purchase or checkout</string>
     <string name="risk_destructive">Destructive change</string>
+    <string name="settings_background_monitor">Background monitoring (experimental)</string>
+    <string name="settings_background_monitor_desc">Requires auto-approval to be enabled and a loaded Muse page. Keeps this signed-in WebView running using a persistent notification when you leave the app. Open the Approvals panel first to monitor the approvals it displays. The OS may still suspend scans with the screen off. Stop from the notification or this switch.</string>
+    <string name="background_permission_then_start">Allow notifications, then turn on background monitoring again.</string>
+    <string name="background_start_failed">Could not start background monitoring. Check notification settings and open a loaded Muse page.</string>
+    <string name="background_notification_title">Muse background monitoring</string>
+    <string name="background_notification_fresh">A scan report was received within the last 20 seconds.</string>
+    <string name="background_notification_waiting">Waiting for a fresh scan report. The OS may have suspended the page.</string>
+    <string name="background_stop">Stop background</string>
 </resources>

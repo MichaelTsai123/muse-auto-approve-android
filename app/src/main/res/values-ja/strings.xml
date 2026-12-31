@@ -229,4 +229,12 @@
     <string name="risk_unknown">内容を判別できない要求です</string>
     <string name="risk_purchase">購入・決済です</string>
     <string name="risk_destructive">破壊的な変更です</string>
+    <string name="settings_background_monitor">バックグラウンド監視（試験的）</string>
+    <string name="settings_background_monitor_desc">自動承認を有効にし、Muse の画面を開いてから開始してください。アプリを離れても常駐通知でログイン済みの WebView を維持します。承認一覧の表示項目を監視するには先に承認一覧を開いてください。画面消灯中は OS により走査が停止する場合があります。通知またはこのスイッチから停止できます。</string>
+    <string name="background_permission_then_start">通知を許可してからバックグラウンド監視をもう一度オンにしてください。</string>
+    <string name="background_start_failed">開始できませんでした。通知設定と Muse の表示を確認してください。</string>
+    <string name="background_notification_title">Muse バックグラウンド監視</string>
+    <string name="background_notification_fresh">20 秒以内に走査レポートを受信しました。</string>
+    <string name="background_notification_waiting">新しい走査レポートを待っています。OS がページを停止している可能性があります。</string>
+    <string name="background_stop">バックグラウンド監視を停止</string>
 </resources>

@@ -85,7 +85,7 @@ fun BrowserContent(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
-                factory = { context -> controller.createWebView(context) },
+                factory = { context -> controller.createBrowserHost(context) },
                 modifier = Modifier.fillMaxSize(),
             )
             if (loading) {

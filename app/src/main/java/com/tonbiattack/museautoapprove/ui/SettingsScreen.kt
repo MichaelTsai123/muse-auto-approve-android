@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tonbiattack.museautoapprove.BuildConfig
 import com.tonbiattack.museautoapprove.MuseController
 import com.tonbiattack.museautoapprove.R
+import com.tonbiattack.museautoapprove.monitor.BackgroundMonitorService
 import com.tonbiattack.museautoapprove.accessibility.OfficialAccessibilityStatus
 import com.tonbiattack.museautoapprove.core.Hosts
 import com.tonbiattack.museautoapprove.data.ActionRule
@@ -76,6 +77,7 @@ fun SettingsScreen(
     var deleteTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val context = LocalContext.current
+    val backgroundActive by controller.backgroundActive.collectAsState()
     var officialServiceEnabled by remember {
         mutableStateOf(OfficialAccessibilityStatus.isEnabled(context))
     }
@@ -174,6 +176,24 @@ fun SettingsScreen(
                         description = stringResource(R.string.settings_dry_run_desc),
                         checked = settings.dryRun,
                         onCheckedChange = { value -> controller.update { it.copy(dryRun = value) } },
+                    )
+                    SwitchRow(
+                        title = stringResource(R.string.settings_background_monitor),
+                        description = stringResource(R.string.settings_background_monitor_desc),
+                        checked = backgroundActive,
+                        onCheckedChange = { value ->
+                            if (!value) {
+                                BackgroundMonitorService.stop(context)
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                onRequestNotifications()
+                                Toast.makeText(context, R.string.background_permission_then_start, Toast.LENGTH_LONG).show()
+                            } else if (!BackgroundMonitorService.start(context)) {
+                                Toast.makeText(context, R.string.background_start_failed, Toast.LENGTH_LONG).show()
+                            }
+                        },
                     )
                     SwitchRow(
                         title = stringResource(R.string.settings_keep_screen_on),

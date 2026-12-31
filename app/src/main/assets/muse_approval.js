@@ -39,6 +39,7 @@
     tokens: new Map(),
     nodeTokens: new WeakMap(),
     nextToken: 1,
+    commandEpoch: 0,
     settleUntil: new WeakMap(),
     lastSignature: '',
     lastHeartbeat: 0,
@@ -425,7 +426,8 @@
     return kind;
   }
 
-  async function clickAllow(entry, preferAlways) {
+  async function clickAllow(entry, preferAlways, epoch) {
+    if (epoch !== RT.commandEpoch) return 'gone';
     var buttons = entry.buttons;
     if (!buttons) return 'gone';
 
@@ -433,7 +435,7 @@
       var alwaysItem = await openMenuItem(buttons.menu, function (label) {
         return RT.regex.always.test(label);
       });
-      return alwaysItem ? clickAndReport(alwaysItem, 'always') : 'gone';
+      return epoch === RT.commandEpoch && alwaysItem ? clickAndReport(alwaysItem, 'always') : 'gone';
     }
 
     // 「今回だけ」しか選んでいないのに「常に許可」を押すと権限が強くなるため、
@@ -442,11 +444,11 @@
       var onceItem = await openMenuItem(buttons.menu, function (label) {
         return RT.regex.once.test(label) && !RT.regex.always.test(label);
       });
-      return onceItem ? clickAndReport(onceItem, 'once') : 'gone';
+      return epoch === RT.commandEpoch && onceItem ? clickAndReport(onceItem, 'once') : 'gone';
     }
 
     var target = preferAlways ? (buttons.always || buttons.once) : buttons.once;
-    if (!target) return 'gone';
+    if (!target || epoch !== RT.commandEpoch) return 'gone';
     return clickAndReport(target, target === buttons.always ? 'always' : 'once');
   }
 
@@ -461,7 +463,9 @@
     // 押してよいかの判断は Kotlin 側が済ませている。ここで enabled を見ると、
     // 自動承認オフのときに「今回だけ許可」も実行できなくなる。
     if (!RT.alive) return;
+    var epoch = RT.commandEpoch;
     actions.forEach(function (action) {
+      if (epoch !== RT.commandEpoch) return;
       var entry = RT.tokens.get(action.t);
       if (!entry || !entry.node || !entry.node.isConnected) {
         notifyResult(action.c, 'gone');
@@ -473,7 +477,7 @@
       }
       if (RT.settleUntil.get(entry.body) > Date.now()) return;
       RT.settleUntil.set(entry.body, Date.now() + SETTLE_MS);
-      clickAllow(entry, !!action.p).then(function (kind) {
+      clickAllow(entry, !!action.p, epoch).then(function (kind) {
         notifyResult(action.c, kind);
         schedule(600);
       }).catch(function () {
@@ -625,6 +629,7 @@
 
   RT.configure = configure;
   RT.applyCommands = applyCommands;
+  RT.cancelCommands = function () { RT.commandEpoch++; };
   RT.scan = function (force) {
     if (!RT.alive) return;
     bridgeTick();
