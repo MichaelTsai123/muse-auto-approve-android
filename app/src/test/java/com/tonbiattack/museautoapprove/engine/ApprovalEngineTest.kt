@@ -58,6 +58,80 @@ class ApprovalEngineTest {
     }
 
     @Test
+    fun expanding_a_preview_does_not_block_approval_clicks() {
+        val engine = ApprovalEngine()
+
+        // 同じ評価でプレビュー展開と承認クリックの両方が出る。
+        val outcome = engine.evaluate(
+            listOf(
+                card("Open example.com?", token = 7, preview = true),
+                card("Open github.com?", token = 1),
+            ),
+            all,
+            now = 100_000L,
+        )
+        assertEquals(7, outcome.expandToken)
+        assertEquals(1, outcome.clicks.size)
+        assertEquals(1, outcome.clicks[0].token)
+
+        // 展開同士は従来どおり最小間隔で抑える。
+        val tooSoon = engine.evaluate(
+            listOf(card("Open gitlab.com?", token = 8, preview = true)),
+            all,
+            now = 100_100L,
+        )
+        assertNull(tooSoon.expandToken)
+
+        val later = engine.evaluate(
+            listOf(card("Open gitlab.com?", token = 8, preview = true)),
+            all,
+            now = 100_700L,
+        )
+        assertEquals(8, later.expandToken)
+    }
+
+    @Test
+    fun preview_expands_even_when_policy_would_be_manual_or_unknown() {
+        val engine = ApprovalEngine()
+        // 既定設定（未信頼のアクションは手動）でも、展開して中身を読むことはする。
+        val manual = engine.evaluate(
+            listOf(card("允許阿芙在你的 GitHub 帳號執行這項操作", token = 7, preview = true)),
+            AppSettings(enabled = true),
+            now = 100_000L,
+        )
+        assertEquals(7, manual.expandToken)
+        assertTrue(manual.clicks.isEmpty())
+
+        // 本文が空で解析できない preview でも、明確な承認 surface 由来なら展開する。
+        val unknown = engine.evaluate(
+            listOf(card("", token = 8, preview = true)),
+            AppSettings(enabled = true),
+            now = 101_000L,
+        )
+        assertEquals(8, unknown.expandToken)
+        assertTrue(unknown.clicks.isEmpty())
+    }
+
+    @Test
+    fun preview_is_not_expanded_when_disabled_or_emergency_stopped() {
+        val engine = ApprovalEngine()
+        val disabled = engine.evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(enabled = false),
+            now = 100_000L,
+        )
+        assertNull(disabled.expandToken)
+        assertEquals(1, disabled.pending.size)
+
+        val emergency = engine.evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(emergencyStopped = true),
+            now = 101_000L,
+        )
+        assertNull(emergency.expandToken)
+    }
+
+    @Test
     fun dry_run_records_the_plan_without_clicking_or_marking_it_handled() {
         val engine = ApprovalEngine()
         val dry = all.copy(dryRun = true)
@@ -230,5 +304,83 @@ class ApprovalEngineTest {
         )
 
         assertTrue(outcome.clicks.isEmpty())
+    }
+
+    @Test
+    fun dry_run_never_expands_previews() {
+        val outcome = ApprovalEngine().evaluate(
+            listOf(card("Open example.com?", token = 7, preview = true)),
+            all.copy(dryRun = true),
+            now = 100_000L,
+        )
+        assertNull(outcome.expandToken)
+        assertTrue(outcome.clicks.isEmpty())
+    }
+
+    @Test
+    fun unexpandable_preview_backs_off_and_does_not_block_the_next_card() {
+        val engine = ApprovalEngine()
+        val stuck = card("Open example.com?", token = 7, preview = true, approvalId = "stuck")
+        val next = card("Open github.com?", token = 8, preview = true, approvalId = "next")
+
+        // 1回目: 先頭の preview を展開する。
+        assertEquals(7, engine.evaluate(listOf(stuck, next), all, now = 100_000L).expandToken)
+        // 退避中は先頭を飛ばして次のカードを展開する。
+        assertEquals(8, engine.evaluate(listOf(stuck, next), all, now = 101_000L).expandToken)
+        // どちらも退避中なら何も展開しない。
+        assertNull(engine.evaluate(listOf(stuck, next), all, now = 102_000L).expandToken)
+    }
+
+    @Test
+    fun settle_blocked_click_restores_allow_once_and_attempts() {
+        val engine = ApprovalEngine()
+        val settings = AppSettings(enabled = false)
+        val waiting = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 10_000L,
+        )
+        engine.allowOnce(waiting.pending.single().key)
+        val sent = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 11_000L,
+        )
+        assertEquals(1, sent.clicks.size)
+
+        // settle で確実に押されなかった: 次の走査で同じ承認を再試行できる。
+        engine.onClickResult(sent.clicks.single().clickId, "blocked")
+        val retry = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 12_000L,
+        )
+        assertEquals(1, retry.clicks.size)
+        assertEquals("once", retry.logs.single().selected)
+    }
+
+    @Test
+    fun ambiguous_click_failure_does_not_restore_allow_once() {
+        val engine = ApprovalEngine()
+        val settings = AppSettings(enabled = false)
+        val waiting = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 10_000L,
+        )
+        engine.allowOnce(waiting.pending.single().key)
+        val sent = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 11_000L,
+        )
+        // クリック済みの可能性がある失敗では戻さない（二重クリック防止）。
+        engine.onClickResult(sent.clicks.single().clickId, "failed")
+        val retry = engine.evaluate(
+            listOf(card("Open example.com?", approvalId = "abc")),
+            settings,
+            now = 20_000L,
+        )
+        assertTrue(retry.clicks.isEmpty())
     }
 }

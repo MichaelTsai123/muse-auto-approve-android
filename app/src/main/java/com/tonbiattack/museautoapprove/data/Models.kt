@@ -52,6 +52,12 @@ data class AppSettings(
     val dryRun: Boolean = false,
     val preferAlways: Boolean = true,
     val openBackground: Boolean = true,
+    /**
+     * ほかのチャットに待審があり現在のページにカードが無いとき、WebView 内で
+     * そのチャットへ自動で切り替える。公式アプリの画面には触れない。
+     * 既定はオフ（現在のページに見えるカードだけを処理する従来モード）。
+     */
+    val autoSwitchChat: Boolean = false,
     val notifyPending: Boolean = true,
     /** 承認待ちが残っている間、一定間隔で通知し直す。 */
     val remindRepeatedly: Boolean = true,
@@ -151,4 +157,4 @@ fun AppSettings.normalized(): AppSettings {
     )
 }
 
-val SUPPORTED_LANGUAGES = setOf("auto", "ja", "en")
+val SUPPORTED_LANGUAGES = setOf("auto", "ja", "en", "zh-TW")

@@ -249,6 +249,10 @@ fun MuseApp(controller: MuseController, onExit: () -> Unit) {
                     onEmergencyStop = { showEmergencyStopDialog = true },
                     onEmergencyResume = { showEmergencyResumeDialog = true },
                     onRequestNotifications = askNotifications,
+                    onSignOut = {
+                        controller.signOut()
+                        screen = Screen.BROWSER
+                    },
                     onBack = { screen = Screen.BROWSER },
                     modifier = Modifier.fillMaxSize(),
                 )

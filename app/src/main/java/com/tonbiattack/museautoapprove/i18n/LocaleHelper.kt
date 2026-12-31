@@ -18,6 +18,7 @@ object LocaleHelper {
         val locale = when (language) {
             "ja" -> Locale.JAPANESE
             "en" -> Locale.ENGLISH
+            "zh-TW" -> Locale.forLanguageTag("zh-TW")
             else -> return base
         }
         Locale.setDefault(locale)

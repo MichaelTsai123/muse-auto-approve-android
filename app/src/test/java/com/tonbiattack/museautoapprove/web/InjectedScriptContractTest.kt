@@ -41,4 +41,11 @@ class InjectedScriptContractTest {
         assertTrue(!script.contains("console.log(payload"))
         assertTrue(!script.contains("console.log(body"))
     }
+
+    @Test
+    fun delayed_click_commands_can_be_invalidated() {
+        assertTrue(script.contains("RT.cancelCommands = function"))
+        assertTrue(script.contains("epoch !== RT.commandEpoch"))
+        assertTrue(script.contains("RT.config.nativeMonitoring === false"))
+    }
 }

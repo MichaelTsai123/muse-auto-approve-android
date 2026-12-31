@@ -91,6 +91,8 @@
     <string name="settings_open_background_desc">折りたたまれた承認を1件ずつ展開して内容を読み取ります。</string>
     <string name="settings_keep_screen_on">監視中は画面をオンに保つ</string>
     <string name="settings_keep_screen_on_desc">このアプリが前面にあり自動承認がオンの間だけ、画面を消灯させません。電池を多く消費します。</string>
+    <string name="settings_auto_switch_chat">承認待ちのあるチャットへ自動で切り替える</string>
+    <string name="settings_auto_switch_chat_desc">ほかのチャットに承認待ちがあり現在のページに見えないとき、このアプリの小窓の中だけでチャットを切り替えます。公式Museアプリの画面には触れません。オフでは従来どおり現在のページのカードだけを処理します。小窓を普段隠して数秒だけ出す使い方では有効化がおすすめです。</string>
     <string name="settings_dry_run">ドライラン（記録のみ）</string>
     <string name="settings_dry_run_desc">承認する代わりに「承認する予定」として記録します。オフにすると実際に承認します。</string>
     <string name="settings_remind">承認待ちの通知を繰り返す</string>
@@ -114,6 +116,7 @@
     <string name="settings_language_auto">システム</string>
     <string name="settings_language_ja">日本語</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_language_zh_tw">繁體中文</string>
     <string name="settings_official_title">公式Museアプリ連携（試験的）</string>
     <string name="settings_official_switch">公式アプリの承認待ちを通知</string>
     <string name="settings_official_desc">公式Museアプリの画面だけを読み取り、承認待ちらしい表示を見つけたときに通知します。許可・拒否は押しません。</string>
@@ -123,6 +126,11 @@
     <string name="settings_official_dialog_title">公式Museアプリの検出を有効にしますか？</string>
     <string name="settings_official_dialog_body">端末の設定で「Muse承認の見守り」を有効にしてください。画面の読み取りは公式Museアプリ（com.facebook.aura）だけに限定され、内容は保存・送信しません。許可・拒否は自動で押しません。</string>
     <string name="settings_official_dialog_confirm">有効にする</string>
+    <string name="settings_account_title">アカウント</string>
+    <string name="settings_sign_out">サインアウト</string>
+    <string name="settings_sign_out_desc">このアプリで Muse からサインアウトします。別のアカウントへの切り替えにも使えます。設定と信頼ルールは保持されます。</string>
+    <string name="settings_sign_out_dialog_title">サインアウトしますか？</string>
+    <string name="settings_sign_out_dialog_body">このアプリ内のサインイン Cookie とサイトデータを消去します。設定・信頼ルール・履歴は保持されます。再度サインインが必要です。</string>
     <string name="settings_danger_title">停止</string>
     <string name="settings_emergency_desc">緊急停止は、再開するまですべての自動承認を止めます。</string>
     <string name="settings_emergency_stop">緊急停止</string>
@@ -205,8 +213,15 @@
     <string name="settings_diagnostics_cards">検出したカード</string>
     <string name="settings_diagnostics_pending">承認待ち</string>
     <string name="settings_diagnostics_reports">受信回数</string>
+    <string name="settings_diagnostics_previews">検出したプレビュー</string>
+    <string name="settings_diagnostics_expand_clicks">展開クリック回数</string>
+    <string name="settings_diagnostics_last_expand">直近の展開結果</string>
     <string name="settings_diagnostics_error">最終エラー</string>
     <string name="settings_diagnostics_rescan">再スキャン</string>
+    <string name="settings_diagnostics_capture">WebView の診断を取得</string>
+    <string name="settings_diagnostics_capturing">構造と直近の走査時間を取得中…</string>
+    <string name="settings_diagnostics_capture_unavailable">診断を取得できませんでした。Muse 画面に戻り、再度お試しください。</string>
+    <string name="settings_diagnostics_copy">レポートをコピー</string>
 
     <!-- クイック設定タイル -->
     <string name="tile_label">自動承認</string>
@@ -229,4 +244,12 @@
     <string name="risk_unknown">内容を判別できない要求です</string>
     <string name="risk_purchase">購入・決済です</string>
     <string name="risk_destructive">破壊的な変更です</string>
+    <string name="settings_background_monitor">バックグラウンド監視（試験的）</string>
+    <string name="settings_background_monitor_desc">自動承認を有効にし、Muse の画面を開いてから開始してください。アプリを離れても常駐通知でログイン済みの WebView を維持します。既存の承認確認行の検出とチャット切換設定を維持します。画面消灯中は OS により走査が停止する場合があります。通知またはこのスイッチから停止できます。</string>
+    <string name="background_permission_then_start">通知を許可してからバックグラウンド監視をもう一度オンにしてください。</string>
+    <string name="background_start_failed">開始できませんでした。通知設定と Muse の表示を確認してください。</string>
+    <string name="background_notification_title">Muse バックグラウンド監視</string>
+    <string name="background_notification_fresh">20 秒以内に走査レポートを受信しました。</string>
+    <string name="background_notification_waiting">新しい走査レポートを待っています。OS がページを停止している可能性があります。</string>
+    <string name="background_stop">バックグラウンド監視を停止</string>
 </resources>

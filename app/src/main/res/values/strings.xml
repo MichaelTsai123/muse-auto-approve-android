@@ -91,6 +91,8 @@
     <string name="settings_open_background_desc">Expands one collapsed approval at a time so it can be read.</string>
     <string name="settings_keep_screen_on">Keep the screen on while monitoring</string>
     <string name="settings_keep_screen_on_desc">Keeps the display on only while this app is in the foreground with auto-approval on. Uses more battery.</string>
+    <string name="settings_auto_switch_chat">Auto-switch to chat with pending approval</string>
+    <string name="settings_auto_switch_chat_desc">When another chat has a pending approval and none is visible here, switches chats inside this app\'s small window only. Never touches the official Muse app. Off keeps the original behavior. Recommended if the small window usually stays hidden and is only pulled out for a few seconds.</string>
     <string name="settings_dry_run">Dry run (log only)</string>
     <string name="settings_dry_run_desc">Records what would be approved without clicking. Turn it off to approve for real.</string>
     <string name="settings_remind">Repeat the waiting reminder</string>
@@ -114,6 +116,7 @@
     <string name="settings_language_auto">System</string>
     <string name="settings_language_ja">Japanese</string>
     <string name="settings_language_en">English</string>
+    <string name="settings_language_zh_tw">繁體中文</string>
     <string name="settings_official_title">Official Muse app (experimental)</string>
     <string name="settings_official_switch">Notify me about approvals in the official app</string>
     <string name="settings_official_desc">Reads only the official Muse app screen and notifies you when an approval looks pending. It never taps Allow or Deny.</string>
@@ -123,6 +126,11 @@
     <string name="settings_official_dialog_title">Turn on official Muse detection?</string>
     <string name="settings_official_dialog_body">Enable “Muse approval watcher” in Accessibility settings. Screen reading is limited to the official Muse app (com.facebook.aura); text is never stored or sent. Allow and Deny are never tapped automatically.</string>
     <string name="settings_official_dialog_confirm">Turn on</string>
+    <string name="settings_account_title">Account</string>
+    <string name="settings_sign_out">Sign out</string>
+    <string name="settings_sign_out_desc">Sign out of Muse in this app, or switch to another account. Settings and trust rules are kept.</string>
+    <string name="settings_sign_out_dialog_title">Sign out?</string>
+    <string name="settings_sign_out_dialog_body">This clears the sign-in cookies and site data in this app. Your settings, trust rules and history are kept. You will need to sign in again.</string>
     <string name="settings_danger_title">Stop</string>
     <string name="settings_emergency_desc">Emergency stop disables every automatic approval until you resume.</string>
     <string name="settings_emergency_stop">Emergency stop</string>
@@ -205,8 +213,15 @@
     <string name="settings_diagnostics_cards">Cards seen</string>
     <string name="settings_diagnostics_pending">Waiting for approval</string>
     <string name="settings_diagnostics_reports">Reports received</string>
+    <string name="settings_diagnostics_previews">Collapsed previews seen</string>
+    <string name="settings_diagnostics_expand_clicks">Expand clicks</string>
+    <string name="settings_diagnostics_last_expand">Last expand result</string>
     <string name="settings_diagnostics_error">Last error</string>
     <string name="settings_diagnostics_rescan">Scan again</string>
+    <string name="settings_diagnostics_capture">Capture WebView evidence</string>
+    <string name="settings_diagnostics_capturing">Capturing structure and recent timing…</string>
+    <string name="settings_diagnostics_capture_unavailable">No WebView snapshot. Return to the Muse page and try again.</string>
+    <string name="settings_diagnostics_copy">Copy report</string>
 
     <!-- Quick settings tile -->
     <string name="tile_label">Auto approve</string>
@@ -229,4 +244,12 @@
     <string name="risk_unknown">Unrecognised request</string>
     <string name="risk_purchase">Purchase or checkout</string>
     <string name="risk_destructive">Destructive change</string>
+    <string name="settings_background_monitor">Background monitoring (experimental)</string>
+    <string name="settings_background_monitor_desc">Requires auto-approval to be enabled and a loaded Muse page. Keeps this signed-in WebView running using a persistent notification when you leave the app. Keeps the existing review-row detection and optional pending-chat switch. The OS may still suspend scans with the screen off. Stop from the notification or this switch.</string>
+    <string name="background_permission_then_start">Allow notifications, then turn on background monitoring again.</string>
+    <string name="background_start_failed">Could not start background monitoring. Check notification settings and open a loaded Muse page.</string>
+    <string name="background_notification_title">Muse background monitoring</string>
+    <string name="background_notification_fresh">A scan report was received within the last 20 seconds.</string>
+    <string name="background_notification_waiting">Waiting for a fresh scan report. The OS may have suspended the page.</string>
+    <string name="background_stop">Stop background</string>
 </resources>

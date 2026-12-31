@@ -1,11 +1,18 @@
 package com.tonbiattack.museautoapprove.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +51,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tonbiattack.museautoapprove.BuildConfig
 import com.tonbiattack.museautoapprove.MuseController
 import com.tonbiattack.museautoapprove.R
+import com.tonbiattack.museautoapprove.monitor.BackgroundMonitorService
 import com.tonbiattack.museautoapprove.accessibility.OfficialAccessibilityStatus
 import com.tonbiattack.museautoapprove.core.Hosts
 import com.tonbiattack.museautoapprove.data.ActionRule
@@ -58,6 +66,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import android.widget.Toast
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     controller: MuseController,
@@ -66,16 +75,52 @@ fun SettingsScreen(
     onEmergencyStop: () -> Unit,
     onEmergencyResume: () -> Unit,
     onRequestNotifications: () -> Unit,
+    onSignOut: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var addSiteOpen by rememberSaveable { mutableStateOf(false) }
     var addChatOpen by rememberSaveable { mutableStateOf(false) }
     var resetOpen by rememberSaveable { mutableStateOf(false) }
+    var signOutOpen by rememberSaveable { mutableStateOf(false) }
     var officialDialogOpen by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var evidenceOpen by remember { mutableStateOf(false) }
+    var evidenceLoading by remember { mutableStateOf(false) }
+    var evidence by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
+    val backgroundActive by controller.backgroundActive.collectAsState()
+    if (evidenceOpen) {
+        val report = evidence
+        AlertDialog(
+            onDismissRequest = { evidenceOpen = false },
+            title = { Text(stringResource(R.string.settings_diagnostics_capture)) },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = report ?: stringResource(
+                            if (evidenceLoading) R.string.settings_diagnostics_capturing
+                            else R.string.settings_diagnostics_capture_unavailable,
+                        ),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                if (report != null) {
+                    TextButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("WebView diagnostics", report))
+                    }) { Text(stringResource(R.string.settings_diagnostics_copy)) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { evidenceOpen = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
+        )
+    }
     var officialServiceEnabled by remember {
         mutableStateOf(OfficialAccessibilityStatus.isEnabled(context))
     }
@@ -170,10 +215,34 @@ fun SettingsScreen(
                         onCheckedChange = { value -> controller.update { it.copy(openBackground = value) } },
                     )
                     SwitchRow(
+                        title = stringResource(R.string.settings_auto_switch_chat),
+                        description = stringResource(R.string.settings_auto_switch_chat_desc),
+                        checked = settings.autoSwitchChat,
+                        onCheckedChange = { value -> controller.update { it.copy(autoSwitchChat = value) } },
+                    )
+                    SwitchRow(
                         title = stringResource(R.string.settings_dry_run),
                         description = stringResource(R.string.settings_dry_run_desc),
                         checked = settings.dryRun,
                         onCheckedChange = { value -> controller.update { it.copy(dryRun = value) } },
+                    )
+                    SwitchRow(
+                        title = stringResource(R.string.settings_background_monitor),
+                        description = stringResource(R.string.settings_background_monitor_desc),
+                        checked = backgroundActive,
+                        onCheckedChange = { value ->
+                            if (!value) {
+                                BackgroundMonitorService.stop(context)
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                onRequestNotifications()
+                                Toast.makeText(context, R.string.background_permission_then_start, Toast.LENGTH_LONG).show()
+                            } else if (!BackgroundMonitorService.start(context)) {
+                                Toast.makeText(context, R.string.background_start_failed, Toast.LENGTH_LONG).show()
+                            }
+                        },
                     )
                     SwitchRow(
                         title = stringResource(R.string.settings_keep_screen_on),
@@ -319,10 +388,24 @@ fun SettingsScreen(
 
             item {
                 SectionCard(title = stringResource(R.string.settings_language_title)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LanguageChip("auto", R.string.settings_language_auto, settings, controller)
                         LanguageChip("ja", R.string.settings_language_ja, settings, controller)
                         LanguageChip("en", R.string.settings_language_en, settings, controller)
+                        LanguageChip("zh-TW", R.string.settings_language_zh_tw, settings, controller)
+                    }
+                }
+            }
+
+            item {
+                SectionCard(title = stringResource(R.string.settings_account_title)) {
+                    Text(
+                        text = stringResource(R.string.settings_sign_out_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = { signOutOpen = true }) {
+                        Text(stringResource(R.string.settings_sign_out))
                     }
                 }
             }
@@ -425,11 +508,27 @@ fun SettingsScreen(
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_cards), diagnostics.cards.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_pending), diagnostics.pending.toString())
                     DiagnosticRow(stringResource(R.string.settings_diagnostics_reports), diagnostics.reports.toString())
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_previews), diagnostics.previews.toString())
+                    DiagnosticRow(stringResource(R.string.settings_diagnostics_expand_clicks), diagnostics.expandClicks.toString())
+                    diagnostics.lastExpandResult?.let { result ->
+                        DiagnosticRow(stringResource(R.string.settings_diagnostics_last_expand), result)
+                    }
                     diagnostics.lastError?.let { error ->
                         DiagnosticRow(stringResource(R.string.settings_diagnostics_error), error)
                     }
                     OutlinedButton(onClick = { controller.requestScanNow() }) {
                         Text(stringResource(R.string.settings_diagnostics_rescan))
+                    }
+                    OutlinedButton(enabled = !evidenceLoading, onClick = {
+                        evidence = null
+                        evidenceOpen = true
+                        evidenceLoading = true
+                        controller.captureReviewEvidence {
+                            evidence = it
+                            evidenceLoading = false
+                        }
+                    }) {
+                        Text(stringResource(R.string.settings_diagnostics_capture))
                     }
                 }
             }
@@ -540,6 +639,20 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { officialDialogOpen = false },
+        )
+    }
+
+    if (signOutOpen) {
+        ConfirmDialog(
+            title = stringResource(R.string.settings_sign_out_dialog_title),
+            message = stringResource(R.string.settings_sign_out_dialog_body),
+            confirmLabel = stringResource(R.string.settings_sign_out),
+            destructive = true,
+            onConfirm = {
+                signOutOpen = false
+                onSignOut()
+            },
+            onDismiss = { signOutOpen = false },
         )
     }
 
